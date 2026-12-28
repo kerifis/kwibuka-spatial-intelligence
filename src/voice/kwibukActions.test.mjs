@@ -8,10 +8,12 @@ function createMockContext() {
   let speed = 0.5;
   let mode = 'std';
   let memorials = false;
+  let heatmap = true;
   let rpf = true;
   let hist = false;
   let deathCount = true;
   let focusedDistrict = null;
+  let focusedSector = null;
   let testimoniesOpened = false;
   let podcastOpened = false;
   let activeNavTab = 'home';
@@ -32,6 +34,14 @@ function createMockContext() {
     { name: 'Huye', province: 'Southern', lat: -2.583, lng: 29.75 },
   ];
 
+  const sectors = [
+    { name: 'Gisozi',     district: 'Gasabo',     lat: -1.895, lng: 30.082, role: 'Memorial & Cultural Heritage', landmark: 'Kigali Genocide Memorial' },
+    { name: 'Nyamirambo', district: 'Nyarugenge', lat: -1.985, lng: 30.041, role: 'Cultural Capital', landmark: 'Kigali Pelé Stadium' },
+    { name: 'Kimihurura', district: 'Gasabo',     lat: -1.948, lng: 30.101, role: 'International Conference Hub', landmark: 'Kigali Convention Centre' },
+    { name: 'Kinigi',     district: 'Musanze',    lat: -1.4338, lng: 29.5496, role: 'Gorilla Conservation', landmark: 'Volcanoes National Park HQ' },
+    { name: 'Kimonyi',    district: 'Musanze',    lat: -1.5238, lng: 29.5926, role: 'Speleological Tourism', landmark: 'Musanze Caves' },
+  ];
+
   const runner = createKwibukActionRunner({
     getDay: () => day,
     setDay: (d) => { day = d; },
@@ -45,8 +55,12 @@ function createMockContext() {
     getMode: () => mode,
     focusDistrict: (name) => { focusedDistrict = name; },
     clearDistHighlight: () => { focusedDistrict = null; },
+    focusSector: (name) => { focusedSector = name; },
+    clearSectHighlight: () => { focusedSector = null; },
     toggleMemorials: () => { memorials = !memorials; },
     getMemorialsVisible: () => memorials,
+    toggleHeatmap: () => { heatmap = !heatmap; },
+    getHeatmapVisible: () => heatmap,
     toggleRpf: () => { rpf = !rpf; },
     getRpfVisible: () => rpf,
     toggleHist: () => { hist = !hist; },
@@ -79,6 +93,7 @@ function createMockContext() {
     setVolume: (v) => { audioVolume = v; },
     castToTV: () => {},
     districts,
+    sectors,
   });
 
   return {
@@ -93,6 +108,7 @@ function createMockContext() {
       hist,
       deathCount,
       focusedDistrict,
+      focusedSector,
       testimoniesOpened,
       podcastOpened,
       activeNavTab,
@@ -208,7 +224,74 @@ test('kwibukActions: layer toggles and get_current_state', async () => {
   assert.equal(layerRes.ok, true);
   assert.equal(state().memorials, true);
 
+  const heatRes = await runner('toggle_layer', { layer: 'heatmap' });
+  assert.equal(heatRes.ok, true);
+  assert.equal(heatRes.visible, false);
+
   const snap = await runner('get_current_state');
   assert.equal(snap.ok, true);
   assert.equal(snap.day, 10);
+});
+
+test('kwibukActions: focus_sector by exact name', async () => {
+  const { runner, state } = createMockContext();
+
+  const res = await runner('focus_sector', { name: 'Nyamirambo' });
+  assert.equal(res.ok, true);
+  assert.equal(res.sector, 'Nyamirambo');
+  assert.equal(res.district, 'Nyarugenge');
+  assert.equal(state().focusedSector, 'Nyamirambo');
+});
+
+test('kwibukActions: focus_sector by alias (kigali memorial → Gisozi)', async () => {
+  const { runner, state } = createMockContext();
+
+  const res = await runner('focus_sector', { name: 'kigali memorial' });
+  assert.equal(res.ok, true);
+  assert.equal(res.sector, 'Gisozi');
+  assert.equal(state().focusedSector, 'Gisozi');
+});
+
+test('kwibukActions: focus_sector by alias (musanze caves → Kimonyi)', async () => {
+  const { runner, state } = createMockContext();
+
+  const res = await runner('focus_sector', { name: 'musanze caves' });
+  assert.equal(res.ok, true);
+  assert.equal(res.sector, 'Kimonyi');
+  assert.equal(state().focusedSector, 'Kimonyi');
+});
+
+test('kwibukActions: focus_sector fuzzy match (kigi → Kinigi)', async () => {
+  const { runner, state } = createMockContext();
+
+  const res = await runner('focus_sector', { name: 'kinig' });
+  assert.equal(res.ok, true);
+  assert.equal(res.sector, 'Kinigi');
+  assert.equal(state().focusedSector, 'Kinigi');
+});
+
+test('kwibukActions: focus_sector not found returns error', async () => {
+  const { runner } = createMockContext();
+
+  const res = await runner('focus_sector', { name: 'Atlantis' });
+  assert.equal(res.ok, false);
+  assert.ok(res.error.includes('Atlantis'));
+});
+
+test('kwibukActions: focus_sector missing name returns error', async () => {
+  const { runner } = createMockContext();
+
+  const res = await runner('focus_sector', {});
+  assert.equal(res.ok, false);
+});
+
+test('kwibukActions: clear_sector_highlight', async () => {
+  const { runner, state } = createMockContext();
+
+  await runner('focus_sector', { name: 'Gisozi' });
+  assert.equal(state().focusedSector, 'Gisozi');
+
+  const clearRes = await runner('clear_sector_highlight');
+  assert.equal(clearRes.ok, true);
+  assert.equal(state().focusedSector, null);
 });

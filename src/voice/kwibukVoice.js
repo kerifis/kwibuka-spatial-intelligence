@@ -168,6 +168,28 @@ export const GEMINI_FUNCTION_DECLARATIONS = [
     },
   },
   {
+    name: 'focus_sector',
+    description: 'Focus, zoom into, and highlight a specific administrative sector (imirenge) within Kigali City or Musanze District. Kigali has 35 sectors across Gasabo, Kicukiro, and Nyarugenge districts. Musanze has 15 sectors. Examples: Gisozi (Kigali Genocide Memorial), Kimihurura (KCC Convention Centre), Kimironko, Nyamirambo, Kanombe (Airport), Kinigi (Volcanoes National Park), Nyange, Remera, etc.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        name: {
+          type: 'STRING',
+          description: 'Sector name or well-known alias (e.g. "Gisozi", "Kigali Genocide Memorial", "Nyamirambo", "Kimihurura", "Airport", "Kinigi", "Musanze Caves").',
+        },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'clear_sector_highlight',
+    description: 'Clear sector focus highlight and reset the map view from the zoomed-in sector back to the district or Rwanda overview.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
     name: 'navigate_tab',
     description: 'Navigate to any tab, menu, or modal across the entire dashboard: 100 Voices testimonies, Podcast, Memory Keepers, Rwanda Tech, District Index, Historical Families panel, AI synthesis briefing, situation overview stats panel, or 3D Virtual Museum.',
     parameters: {
@@ -724,6 +746,7 @@ export class KwibukVoiceController {
                 '3. MAP ZOOM: zoom_map (zoom in, zoom out, or set zoom level).',
                 '4. VISIT KIGALI & CRT SEARCH: visit_kigali (opens satellite explorer) and search_place (searches Kigali landmarks, memorials, hotels in CRT mode), toggle_street_view (360 Google Street View panorama).',
                 '5. DISTRICTS: focus_district (focuses on any of Rwanda\'s 30 districts with heatmap pulse) and clear_district_highlight.',
+                '5b. SECTORS: focus_sector (zooms into a specific sector/imirenge within Kigali or Musanze — e.g. Gisozi, Nyamirambo, Kimihurura, Kinigi, Kimironko, Kanombe, Remera, Nyange) and clear_sector_highlight.',
                 '6. TABS & MENUS: navigate_tab (opens testimonies / 100 Voices, podcast, memory keepers, rwanda tech, district index, historical families panel, AI synthesis briefing, stats overview panel, or 3D virtual museum with rooms origins/preparation/hundredDays/testimonies).',
                 '7. MODAL CONTROLS: close_modal (closes active popups), paginate_testimonies (next/previous page), control_infocard (switches card tabs: overview, testimony, resources, video).',
                 '8. AUDIO & MEDIA: control_audio (plays, pauses, sets volume on the background AUX song).',

@@ -1,9 +1,7 @@
 node_modules/
 dist/
 .vite/
+.env
 *.local
+.vscode/sftp.json
 .DS_Store
-
-.vercel
-.idea/
-.claude/

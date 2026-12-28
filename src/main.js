@@ -12,9 +12,11 @@ import {
   initMap, projection, handleResize, renderProvLabels, setMapZoom,
   syncMapZoomControl, currentZoomTransform, initDistricts, highlightDistrict,
   clearDistrictHighlight, zoomToPoint, focusDistrictAt, highlightProvince,
-  clearProvinceHighlight, setZoomTransform, activeProvince
+  clearProvinceHighlight, setZoomTransform, activeProvince,
+  setZoomExtent, highlightSector, clearSectorHighlight, initSectors, resetMapZoom,
+  syncMassGraveVisibility,
 } from './map.js';
-import { renderHeatmap } from './heatmap.js';
+import { renderHeatmap, toggleHeatmap as toggleHeatLayer, showHeatmap } from './heatmap.js';
 import { renderMarkers } from './markers.js';
 import { renderMemorialMarkers, toggleMemorials as toggleMemLayer, showMemorials } from './memorials.js';
 import { renderRpfAdvance, toggleRpfLayer, hideRpfLayer, showRpfLayer } from './rpf.js';
@@ -25,8 +27,9 @@ import {
 import { setMode, currentMode } from './filters.js';
 import {
   initGoogleMap, showGoogleMap, hideGoogleMap, showGoogleMapError,
-  updateGmMarkers, searchGmPlace, focusGmDistrict, toggleGmStreetView,
-  isGmReady, setGmZoom, zoomGmIn, zoomGmOut, getGmState, applyGmState
+  updateGmMarkers, searchGmPlace, focusGmDistrict, focusGmSector, clearGmSectorHighlight,
+  clearGmDistrictHighlight, highlightGmProvince, resetGmView,
+  toggleGmStreetView, isGmReady, setGmZoom, zoomGmIn, zoomGmOut, getGmState, applyGmState
 } from './googlemap.js';
 import { hideHistLayer, toggleHistLayer, histVisible } from './hist.js';
 import {
@@ -48,12 +51,14 @@ import {
 // ── Global State ──────────────────────────────────────────
 let currentDay = 0;
 let currentFocusedDistrict = null;
+let currentFocusedSector = null;
 let currentFocusedHistArea = null;
 let currentOpenEventId = null;
 let currentOpenInfoTab = 'overview';
 let currentTestNavTab = 'home';
 let currentTestPage = 1;
 let currentAiDay = null;
+let kigaliActive = false; // track whether Kigali province is highlighted
 
 // ── District Index Data (Rwanda's 30 districts) ───────────
 const PROV_COLORS = {
@@ -98,6 +103,172 @@ const DISTRICTS = [
   { name: 'Rutsiro',    province: 'Western',  lat: -1.967,  lng: 29.367 },
   { name: 'Rusizi',     province: 'Western',  lat: -2.483,  lng: 28.917 },
 ];
+
+// ── Kigali City Sectors (35 Imirenge) ────────────────────
+// Kigali Master Plan 2050 data: 3 Districts, 35 Sectors
+const KIGALI_SECTORS = [
+  // GASABO DISTRICT (15 sectors)
+  { name: 'Bumbogo',    district: 'Gasabo',     lat: -1.837, lng: 30.107, cells: 4, role: 'Urban Expansion & Agro-ecological Transition Zone', landmark: 'Lake Muhazi Basin, Bumbogo Hills' },
+  { name: 'Gatsata',    district: 'Gasabo',     lat: -1.879, lng: 30.072, cells: 6, role: 'Logistics, Light Industrial & Nyabugogo Gateway', landmark: 'Nyabugogo River Confluence, Transport Depots' },
+  { name: 'Gikomero',   district: 'Gasabo',     lat: -1.820, lng: 30.168, cells: 5, role: 'Agricultural Catchment & Rural Heritage Park', landmark: 'Gikomero Memorial, Rural Terracing' },
+  { name: 'Gisozi',     district: 'Gasabo',     lat: -1.895, lng: 30.082, cells: 4, role: 'Memorial, Cultural Heritage & Mixed Residential', landmark: 'Kigali Genocide Memorial, ULK Campus' },
+  { name: 'Jabana',     district: 'Gasabo',     lat: -1.857, lng: 30.145, cells: 5, role: 'Energy Hub, Green Corridors & Industrial Buffer', landmark: 'Jabana Power Station, Mount Jali Base' },
+  { name: 'Jali',       district: 'Gasabo',     lat: -1.843, lng: 30.133, cells: 6, role: 'Ecological Reserve, Mountain Tourism & Comms', landmark: 'Mount Jali Peak (2,075m), Forest Reserve' },
+  { name: 'Kacyiru',    district: 'Gasabo',     lat: -1.935, lng: 30.089, cells: 4, role: 'Civic, Diplomatic & Government Ministries District', landmark: 'Prime Minister Office, Embassies, Inema Arts' },
+  { name: 'Kimihurura', district: 'Gasabo',     lat: -1.948, lng: 30.101, cells: 3, role: 'Central Administrative & International Conference Hub', landmark: 'Kigali Convention Centre, Supreme Court' },
+  { name: 'Kimironko',  district: 'Gasabo',     lat: -1.930, lng: 30.119, cells: 4, role: 'Commercial Transit Node & Mixed Urban Residential', landmark: 'Kimironko Market, Bus Terminal, Prison Site' },
+  { name: 'Kinyinya',   district: 'Gasabo',     lat: -1.900, lng: 30.118, cells: 4, role: 'Vision City Modern Urban Township & Tech District', landmark: 'Vision City, High-Density Smart Housing' },
+  { name: 'Ndera',      district: 'Gasabo',     lat: -1.890, lng: 30.175, cells: 5, role: 'Special Economic Zone Buffer & Medical Hub', landmark: 'Caraes Ndera Neuropsychiatric Hospital' },
+  { name: 'Nduba',      district: 'Gasabo',     lat: -1.832, lng: 30.072, cells: 7, role: 'Environmental Buffer & Northern Hills Conservation', landmark: 'Nduba Ecological Ridge & Watershed' },
+  { name: 'Remera',     district: 'Gasabo',     lat: -1.951, lng: 30.112, cells: 4, role: 'National Sports, Entertainment & Aviation Gateway', landmark: 'Amahoro National Stadium, BK Arena' },
+  { name: 'Rusororo',   district: 'Gasabo',     lat: -1.857, lng: 30.192, cells: 8, role: 'Convention, Logistics & Innovation City Fringe', landmark: 'Intare Conference Arena, Eastern Gateway' },
+  { name: 'Rutunga',    district: 'Gasabo',     lat: -1.871, lng: 30.095, cells: 6, role: 'Water Catchment, Agro-tourism & Lake Reserve', landmark: 'Lake Muhazi Shoreline & Terraces' },
+  // KICUKIRO DISTRICT (10 sectors)
+  { name: 'Gahanga',    district: 'Kicukiro',   lat: -2.053, lng: 30.071, cells: 6, role: 'Sports & Recreational Park, Southern Urban Growth', landmark: 'Gahanga International Cricket Stadium' },
+  { name: 'Gatenga',    district: 'Kicukiro',   lat: -2.007, lng: 30.075, cells: 6, role: 'Medium Density Residential & Slope Forestry', landmark: 'Gatenga Youth Cultural Center' },
+  { name: 'Gikondo',    district: 'Kicukiro',   lat: -1.987, lng: 30.065, cells: 4, role: 'Industrial Transition & Urban Residential Quarter', landmark: 'Former Magerwa Industrial Park, Memorial' },
+  { name: 'Kagarama',   district: 'Kicukiro',   lat: -2.021, lng: 30.059, cells: 5, role: 'Scenic Residential Ridge & Mount Rebero Buffer', landmark: 'Rebero Slopes, Panoramic Kigali City View' },
+  { name: 'Kanombe',    district: 'Kicukiro',   lat: -1.970, lng: 30.137, cells: 4, role: 'Aviation Core, Military Hospital & Residential', landmark: 'Kigali International Airport (KGL), Kanombe' },
+  { name: 'Kicukiro',   district: 'Kicukiro',   lat: -1.997, lng: 30.059, cells: 4, role: 'District Administrative & Higher Education Hub', landmark: 'IPRC Kigali Polytechnic, District HQ' },
+  { name: 'Kigarama',   district: 'Kicukiro',   lat: -2.030, lng: 30.092, cells: 5, role: 'Cultural Heritage, Memorial & Low-density Living', landmark: 'Rebero Genocide Memorial' },
+  { name: 'Masaka',     district: 'Kicukiro',   lat: -2.039, lng: 30.091, cells: 6, role: 'Dry Port Logistics, Railway Terminal & Hospital', landmark: 'Masaka Hospital, Kigali Logistics Platform' },
+  { name: 'Niboye',     district: 'Kicukiro',   lat: -2.021, lng: 30.046, cells: 4, role: 'Commercial High Street & Urban Residential Grid', landmark: 'Sonatubes Commercial Corridor' },
+  { name: 'Nyarugunga', district: 'Kicukiro',   lat: -1.995, lng: 30.099, cells: 4, role: 'Eastern Aviation Gateway & Wetlands Protection', landmark: 'Kanombe Marshlands, Military Enclave' },
+  // NYARUGENGE DISTRICT (10 sectors)
+  { name: 'Gitega',     district: 'Nyarugenge', lat: -1.957, lng: 30.059, cells: 5, role: 'Historic Urban Core & Traditional Artisan Fabric', landmark: 'Historic Kigali Settlements, Craft Workshops' },
+  { name: 'Kanyinya',   district: 'Nyarugenge', lat: -1.957, lng: 30.032, cells: 4, role: 'Mount Kigali Northern Ridge & Agro-tourism', landmark: 'Nyabarongo River Waterfront' },
+  { name: 'Kigali',     district: 'Nyarugenge', lat: -1.946, lng: 30.060, cells: 5, role: 'Historic Mountain Settlement & Mount Kigali Peak', landmark: 'Mount Kigali Forest, Fazenda Sengha' },
+  { name: 'Kimisagara', district: 'Nyarugenge', lat: -1.966, lng: 30.047, cells: 4, role: 'High-density Mixed Commercial & Cultural Quarter', landmark: 'Kimisagara Youth Centre, Market Border' },
+  { name: 'Mageragere', district: 'Nyarugenge', lat: -1.995, lng: 30.017, cells: 7, role: 'Waterfront Development & Modern Correctional Site', landmark: 'Nyabarongo River Curve, Modern Facility' },
+  { name: 'Muhima',     district: 'Nyarugenge', lat: -1.954, lng: 30.046, cells: 7, role: 'Central Transport Hub & Financial Valley Fringe', landmark: 'Nyabugogo Bus Terminal, Slopes to CBD' },
+  { name: 'Nyakabanda', district: 'Nyarugenge', lat: -1.972, lng: 30.058, cells: 5, role: 'High-density Hillside Community & Mixed Use', landmark: 'Mount Kigali Foothills' },
+  { name: 'Nyamirambo', district: 'Nyarugenge', lat: -1.985, lng: 30.041, cells: 5, role: 'Cultural Capital, Cosmopolitan Center & Sports', landmark: 'Kigali Pelé Stadium, Green Mosque, Biryogo' },
+  { name: 'Nyarugenge', district: 'Nyarugenge', lat: -1.950, lng: 30.053, cells: 6, role: 'Central Business District (CBD) & Financial Core', landmark: 'City Hall, Bank of Kigali HQ, Camp Kigali' },
+  { name: 'Rwezamenyo', district: 'Nyarugenge', lat: -1.972, lng: 30.046, cells: 4, role: 'Dense Urban Commercial & Hospitality Corridor', landmark: 'Nyamirambo Commercial Corridor' },
+];
+
+// ── Musanze District Sectors (15 Imirenge) ───────────────────
+// Musanze Physical & Strategic Master Plan: 15 Sectors
+const MUSANZE_SECTORS = [
+  { name: 'Busogo',    district: 'Musanze', lat: -1.5596, lng: 29.5618, cells: 4, role: 'Agrarian Sciences Higher Education & Seed Research Hub', landmark: 'UR-College of Agriculture & Veterinary Medicine (CAVM), Busogo' },
+  { name: 'Cyuve',     district: 'Musanze', lat: -1.4740, lng: 29.6557, cells: 5, role: 'University Corridor & High-density Urban Expansion', landmark: 'INES-Ruhengeri Campus, Cyuve Commercial Node' },
+  { name: 'Gacaca',    district: 'Musanze', lat: -1.5023, lng: 29.6974, cells: 4, role: 'Volcano Foothills & Lake Ruhondo Northern Catchment', landmark: 'Gacaca Terraces, Lake Ruhondo Viewpoint' },
+  { name: 'Gashaki',   district: 'Musanze', lat: -1.5333, lng: 29.7470, cells: 4, role: 'Twin Lakes Eco-tourism & Peninsula Fisheries', landmark: 'Lake Ruhondo Peninsula & Island Waterways' },
+  { name: 'Gataraga',  district: 'Musanze', lat: -1.5355, lng: 29.5147, cells: 4, role: 'Royal Cultural Heritage & Forest Conservation Sanctuary', landmark: 'Buhanga Eco-Park (Coronation Forest of Rwandan Kings)' },
+  { name: 'Kimonyi',   district: 'Musanze', lat: -1.5238, lng: 29.5926, cells: 4, role: 'Subterranean Speleological Tourism & Geothermal Zone', landmark: 'Musanze Caves (Ubuvumo bwa Musanze - 2km Lava Tube)' },
+  { name: 'Kinigi',    district: 'Musanze', lat: -1.4338, lng: 29.5496, cells: 5, role: 'Global Mountain Gorilla Conservation & High-end Eco-tourism', landmark: 'Volcanoes National Park HQ, Kwita Izina Arena, Ellen Campus' },
+  { name: 'Muhoza',    district: 'Musanze', lat: -1.5126, lng: 29.6452, cells: 4, role: 'District Administrative Core, Commercial Hub & Main Market', landmark: 'Musanze District Headquarters, Goico Plaza, Central Bus Terminal' },
+  { name: 'Muko',      district: 'Musanze', lat: -1.5450, lng: 29.6195, cells: 4, role: 'River Basin Agro-processing & Mountain Slopes Buffer', landmark: 'Mukungwa River Cascade & Hydroelectric Station' },
+  { name: 'Musanze',   district: 'Musanze', lat: -1.4779, lng: 29.5811, cells: 4, role: 'Historic Ruhengeri Township Core & Heritage Node', landmark: 'Ruhengeri Cathedral, Historic Ruhengeri Hospital' },
+  { name: 'Nkotsi',    district: 'Musanze', lat: -1.5759, lng: 29.6188, cells: 4, role: 'Mount Kabuye Foothills & Cultural Agro-tourism', landmark: 'Nkotsi Terraces, Red Rocks Rwanda Cultural Centre' },
+  { name: 'Nyange',    district: 'Musanze', lat: -1.4278, lng: 29.6256, cells: 4, role: 'Highland Volcanic Farming & Resilient Memorial Heritage', landmark: 'Nyange Volcanic Slopes, Sabyinyo Volcano Base' },
+  { name: 'Remera',    district: 'Musanze', lat: -1.5420, lng: 29.7194, cells: 5, role: 'Mukungwa River Corridor & Tea Agro-industrial Zone', landmark: 'Remera Tea Plantations, Mukungwa Riverbank' },
+  { name: 'Rwaza',     district: 'Musanze', lat: -1.5589, lng: 29.6671, cells: 4, role: 'Historic Christian Mission & Hydropower Heritage', landmark: 'Rwaza Catholic Parish (Founded 1903), Rwaza Falls' },
+  { name: 'Shingiro',  district: 'Musanze', lat: -1.4988, lng: 29.5176, cells: 4, role: 'Volcanoes National Park Buffer Zone & Mountain Agribusiness', landmark: 'Mount Bisoke Base Trail, High-altitude Irish Potato Basin' },
+];
+
+const ALL_SECTORS = [...KIGALI_SECTORS, ...MUSANZE_SECTORS];
+let currentSectorDistrict = 'Kigali';
+
+window.switchSectorDistrict = (dist) => {
+  currentSectorDistrict = dist === 'Musanze' ? 'Musanze' : 'Kigali';
+  const tabKigali = document.getElementById('sectTabKigali');
+  const tabMusanze = document.getElementById('sectTabMusanze');
+  if (tabKigali) tabKigali.classList.toggle('active', currentSectorDistrict === 'Kigali');
+  if (tabMusanze) tabMusanze.classList.toggle('active', currentSectorDistrict === 'Musanze');
+
+  const title = document.getElementById('sectPanelTitle');
+  const sub = document.getElementById('sectPanelSub');
+  if (title) title.textContent = currentSectorDistrict === 'Musanze' ? 'MUSANZE // 15 SECTORS' : 'KIGALI // 35 SECTORS';
+  if (sub) sub.textContent = currentSectorDistrict === 'Musanze' ? 'NORTHERN PROVINCE // IMIRENGE' : 'CITY MASTER PLAN // IMIRENGE';
+
+  buildSectorTable(document.getElementById('sectSearchInput')?.value || '');
+
+  // Pan and zoom map to the selected district in geostation mode
+  if (currentSectorDistrict === 'Musanze') {
+    setZoomExtent(8);
+    syncMapZoomControl(8);
+    zoomToPoint(29.62, -1.50, 3.2);
+  } else {
+    setZoomExtent(8);
+    syncMapZoomControl(8);
+    zoomToPoint(30.09, -1.94, 2.6);
+  }
+};
+
+function showSectorPopup(s) {
+  const popup = document.getElementById('sectInfoPopup');
+  if (!popup || !s) return;
+  const titleEl = document.getElementById('sipTitle');
+  const distEl = document.getElementById('sipDistrict');
+  const provEl = document.getElementById('sipProvince');
+  const cellsEl = document.getElementById('sipCells');
+  const coordsEl = document.getElementById('sipCoords');
+  const roleEl = document.getElementById('sipMasterPlan');
+  const lmEl = document.getElementById('sipLandmarks');
+
+  if (titleEl) titleEl.textContent = `${s.name.toUpperCase()} // SECTOR`;
+  if (distEl) distEl.textContent = `${s.district} District`;
+  if (provEl) provEl.textContent = s.district === 'Musanze' ? 'Northern Province' : 'City of Kigali';
+  if (cellsEl) cellsEl.textContent = s.cells ? `${s.cells} Utugari (Cells)` : 'Subdivisions';
+  if (coordsEl) coordsEl.textContent = `${Math.abs(s.lat).toFixed(4)}° S, ${Math.abs(s.lng).toFixed(4)}° E`;
+  if (roleEl) roleEl.textContent = s.role || 'Administrative & Residential Unit';
+  if (lmEl) lmEl.textContent = s.landmark || '—';
+
+  popup.style.display = 'block';
+}
+
+function buildSectorTable(filterText = '') {
+  const body = document.getElementById('sectPanelBody');
+  if (!body) return;
+  const byDist = {};
+  const query = (filterText || '').toLowerCase().trim();
+
+  const sourceSectors = currentSectorDistrict === 'Musanze' ? MUSANZE_SECTORS : KIGALI_SECTORS;
+  sourceSectors.forEach(s => {
+    if (query && !s.name.toLowerCase().includes(query) && !s.district.toLowerCase().includes(query)) {
+      return;
+    }
+    (byDist[s.district] = byDist[s.district] || []).push(s);
+  });
+
+  const distOrder = currentSectorDistrict === 'Musanze'
+    ? ['Musanze']
+    : ['Gasabo', 'Kicukiro', 'Nyarugenge'];
+  const distColors = {
+    Gasabo: '#00d4aa',
+    Kicukiro: '#ffb800',
+    Nyarugenge: '#00a8ff',
+    Musanze: '#ff8800',
+  };
+
+  const sections = distOrder.map(dist => {
+    const list = byDist[dist] || [];
+    if (list.length === 0) return '';
+    const color = distColors[dist] || '#ffb800';
+    const rows = list.map(s => {
+      const activeClass = (currentFocusedSector?.name === s.name) ? ' active' : '';
+      return `<div class="sect-row${activeClass}" data-sector="${s.name}" onclick="window.focusSector('${s.name}')">` +
+        `<span class="sect-dot" style="background:${color}"></span>` +
+        `<div class="sect-info-col">` +
+          `<span class="sect-name">${s.name}</span>` +
+          `<span class="sect-coord-sub">${Math.abs(s.lat).toFixed(3)}°S, ${Math.abs(s.lng).toFixed(3)}°E</span>` +
+        `</div>` +
+        `<span class="sect-action-arrow">›</span>` +
+      `</div>`;
+    }).join('');
+
+    return `<div class="sect-dist-section">` +
+      `<div class="sect-dist-hdr" style="color:${color}">` +
+        `<span>${dist.toUpperCase()} DISTRICT</span>` +
+        `<span class="sect-dist-count">${list.length}</span>` +
+      `</div>` +
+      rows +
+    `</div>`;
+  }).filter(Boolean).join('');
+
+  body.innerHTML = sections || `<div class="sect-empty-msg">No sectors match "${filterText}"</div>`;
+}
 
 function buildHistFamilyTable() {
   const body = document.getElementById('histDistBody');
@@ -195,6 +366,7 @@ function getAppState() {
     speed: getSpeed(),
     mode: currentMode,
     memorials: showMemorials,
+    heatmap: showHeatmap,
     rpf: showRpfLayer,
     hist: histVisible,
     deathCount: countLayer ? !countLayer.classList.contains('hidden') : true,
@@ -215,6 +387,7 @@ function getAppState() {
       aiDay: currentAiDay || currentDay,
       museum: document.body.classList.contains('museum-open'),
       districtPanel: distPanel?.classList.contains('open') || false,
+      sectorPanel: document.getElementById('sectPanel')?.classList.contains('open') || false,
       visitKigali: currentMode === 'crt',
     },
     audio: {
@@ -250,6 +423,9 @@ function applyAppState(data, { isFull } = {}) {
     }
     if (typeof s.memorials === 'boolean' && s.memorials !== showMemorials) {
       window.toggleMemorials({ silent: true });
+    }
+    if (typeof s.heatmap === 'boolean' && s.heatmap !== showHeatmap) {
+      window.toggleHeatmap({ silent: true });
     }
     if (typeof s.rpf === 'boolean' && s.rpf !== showRpfLayer) {
       window.toggleRpf({ silent: true });
@@ -322,10 +498,24 @@ function applyAppState(data, { isFull } = {}) {
       panel?.classList.toggle('open', s.modals.districtPanel);
       btn?.classList.toggle('on', s.modals.districtPanel);
     }
+    if (typeof s.modals?.sectorPanel === 'boolean') {
+      const panel = document.getElementById('sectPanel');
+      const btn = document.getElementById('sectBtn');
+      panel?.classList.toggle('open', s.modals.sectorPanel);
+      btn?.classList.toggle('on', s.modals.sectorPanel);
+      if (s.modals.sectorPanel) {
+        buildSectorTable();
+        initSectors(KIGALI_SECTORS);
+      }
+    }
   } else {
     // Incremental change
     const { key, value } = data;
     switch (key) {
+      case 'sector':
+        if (value) window.focusSector(value.name, { silent: true });
+        else window.clearSectHighlight({ silent: true });
+        break;
       case 'day':
         update(value);
         break;
@@ -352,6 +542,9 @@ function applyAppState(data, { isFull } = {}) {
         break;
       case 'memorials':
         if (value !== showMemorials) window.toggleMemorials({ silent: true });
+        break;
+      case 'heatmap':
+        if (value !== showHeatmap) window.toggleHeatmap({ silent: true });
         break;
       case 'rpf':
         if (value !== showRpfLayer) window.toggleRpf({ silent: true });
@@ -422,6 +615,21 @@ function applyAppState(data, { isFull } = {}) {
         btn?.classList.toggle('on', value);
         break;
       }
+      case 'sectorPanel': {
+        const panel = document.getElementById('sectPanel');
+        const btn = document.getElementById('sectBtn');
+        panel?.classList.toggle('open', value);
+        btn?.classList.toggle('on', value);
+        if (value) {
+          buildSectorTable();
+          initSectors(KIGALI_SECTORS);
+          const dp = document.getElementById('distPanel');
+          const db = document.getElementById('distBtn');
+          dp?.classList.remove('open');
+          db?.classList.remove('on');
+        }
+        break;
+      }
       case 'audio': {
         const audio = document.getElementById('bgAudio');
         if (audio) {
@@ -446,8 +654,10 @@ async function init() {
   buildProvinceBars();
   buildTimeline();
   buildDistrictTable();
+  buildSectorTable();
   buildHistFamilyTable();
   initDistricts(); // async, loads ADM2 polygons in background
+  initSectors(ALL_SECTORS); // loads Kigali & Musanze ADM3 sector boundaries and geostation markers
 
   // Timeline scrubber drag / touch binding
   bindTimelineEvents(day => update(day, true));
@@ -484,11 +694,18 @@ async function init() {
     }
   });
 
-  // Resize handler
-  window.addEventListener('resize', () => {
-    handleResize(container);
-    update(currentDay);
+  // Resize handler — use ResizeObserver on the map container so we catch
+  // any layout change that alters the SVG's rendered size (timeline panel,
+  // sector panel, DevTools, window resize, etc.), not just window resize.
+  let _resizeRaf = null;
+  const _resizeObs = new ResizeObserver(() => {
+    if (_resizeRaf) cancelAnimationFrame(_resizeRaf);
+    _resizeRaf = requestAnimationFrame(() => {
+      handleResize(container);
+      update(currentDay);
+    });
   });
+  _resizeObs.observe(container);
 
   // Manual zoom hook for broadcast
   window.__onManualZoomPan = (transform) => {
@@ -508,7 +725,8 @@ async function init() {
       e.preventDefault();
       if (currentMode === 'crt' && isGmReady()) zoomGmIn();
       else {
-        const k = Math.min(1.5, currentZoomTransform.k * 1.2);
+        const maxK = kigaliActive ? 5 : 1.5;
+        const k = Math.min(maxK, currentZoomTransform.k * 1.2);
         setMapZoom(k);
         broadcastChange('zoom', { k, x: currentZoomTransform.x, y: currentZoomTransform.y });
       }
@@ -556,6 +774,8 @@ async function init() {
     clearDistHighlight: () => window.clearDistHighlight(),
     toggleMemorials: () => window.toggleMemorials(),
     getMemorialsVisible: () => showMemorials,
+    toggleHeatmap: () => window.toggleHeatmap(),
+    getHeatmapVisible: () => showHeatmap,
     toggleRpf: () => window.toggleRpf(),
     getRpfVisible: () => showRpfLayer,
     toggleHist: () => window.toggleHist(),
@@ -591,6 +811,9 @@ async function init() {
     setVolume: (v) => window.setVolume(v),
     castToTV: () => window.castToTV(),
     districts: DISTRICTS,
+    sectors: ALL_SECTORS,
+    focusSector: (name) => window.focusSector(name),
+    clearSectHighlight: () => window.clearSectHighlight(),
   });
 
   initKwibukVoice({ runner: actionRunner, duckAudio });
@@ -608,6 +831,10 @@ async function init() {
       }
     }
   });
+
+  // Initial mass-grave visibility state sync (hides casualty data & red circles when off)
+  document.body.classList.toggle('mass-grave-off', !showMemorials);
+  syncMassGraveVisibility(showMemorials);
 }
 
 // ── Global Event Handlers (bound to window for HTML onclick) ──
@@ -623,18 +850,65 @@ window.__showEventById = (id, opts = {}) => {
 };
 
 window.selectProvince = (name, e, opts = {}) => {
+  const isKigali = name === 'Kigali';
+
   if (activeProvince === name) {
+    // De-select
     clearProvinceHighlight();
+    highlightGmProvince('');
     if (!opts.silent) broadcastChange('province', null);
+    if (kigaliActive) {
+      kigaliActive = false;
+      setZoomExtent(1.5);
+      syncMapZoomControl(1.5);
+      document.getElementById('mapWrap')?.classList.remove('kigali-active', 'sect-open');
+      const sp = document.getElementById('sectPanel');
+      sp?.classList.remove('open');
+      document.getElementById('sectBtn')?.classList.remove('on');
+      window.closeSectorPopup?.();
+      window.resetMapZoom?.();
+    }
     return;
   }
+
   highlightProvince(name);
+  highlightGmProvince(name);
   if (!opts.silent) broadcastChange('province', name);
 
-  const count = document.querySelector(`[data-prov="${name}"] .pov-count`)?.textContent || '0';
+  // Kigali: expand zoom to 8x, show 35-sector panel on right & load Kigali sectors
+  if (isKigali) {
+    kigaliActive = true;
+    setZoomExtent(8);
+    syncMapZoomControl(8);
+    document.getElementById('mapWrap')?.classList.add('kigali-active', 'sect-open');
+    const sp = document.getElementById('sectPanel');
+    sp?.classList.add('open');
+    document.getElementById('sectBtn')?.classList.add('on');
+    // Mutual exclusivity: when SECT is ON, DIST must go OFF
+    const dp = document.getElementById('distPanel');
+    if (dp?.classList.contains('open')) {
+      dp.classList.remove('open');
+      document.getElementById('distBtn')?.classList.remove('on');
+      if (!opts.silent) broadcastChange('districtPanel', false);
+    }
+    buildSectorTable();
+    initSectors(KIGALI_SECTORS);
+    zoomToPoint(30.09, -1.94, 2.6);
+  } else if (kigaliActive) {
+    kigaliActive = false;
+    setZoomExtent(1.5);
+    syncMapZoomControl(1.5);
+    document.getElementById('mapWrap')?.classList.remove('kigali-active', 'sect-open');
+    const sp = document.getElementById('sectPanel');
+    sp?.classList.remove('open');
+    document.getElementById('sectBtn')?.classList.remove('on');
+    window.closeSectorPopup?.();
+  }
+
+  // Clean ArcGIS Master Plan style tooltip without lives-lost cards
   const ttip = document.getElementById('ttip');
   if (ttip) {
-    ttip.innerHTML = `<div style="padding:4px"><div style="font-size:11px;font-weight:600;color:var(--amb)">${name.toUpperCase()} PROVINCE</div><div style="margin-top:4px;color:var(--tx0)"><span style="color:var(--red)">${count}</span> LIVES LOST</div></div>`;
+    ttip.innerHTML = `<div style="padding:4px 8px"><div style="font-size:11px;font-weight:700;color:var(--amb);letter-spacing:1.5px">${name.toUpperCase()} PROVINCE</div><div style="margin-top:2px;font-size:8.5px;color:var(--tx2)">${isKigali ? 'City of Kigali // 3 Districts, 35 Sectors' : 'Rwanda Administrative Region'}</div></div>`;
     if (e && e.clientX) {
       ttip.style.left = (e.clientX + 15) + 'px';
       ttip.style.top = (e.clientY + 15) + 'px';
@@ -644,7 +918,7 @@ window.selectProvince = (name, e, opts = {}) => {
     setTimeout(() => {
       ttip.style.opacity = '0';
       ttip.classList.remove('vis');
-    }, 3500);
+    }, 3200);
   }
 };
 
@@ -738,9 +1012,18 @@ window.openVisitKigali = () => {
 
 window.toggleMemorials = (opts = {}) => {
   toggleMemLayer();
+  syncMassGraveVisibility(showMemorials);
   update(currentDay);
   if (!opts.silent) {
     broadcastChange('memorials', showMemorials);
+  }
+};
+
+window.toggleHeatmap = (opts = {}) => {
+  toggleHeatLayer();
+  update(currentDay);
+  if (!opts.silent) {
+    broadcastChange('heatmap', showHeatmap);
   }
 };
 
@@ -964,7 +1247,8 @@ window.setZoom = (v, opts = {}) => {
 window.zoomIn = (opts = {}) => {
   if (currentMode === 'crt' && isGmReady()) zoomGmIn();
   else {
-    const k = Math.min(1.5, currentZoomTransform.k * 1.2);
+    const maxK = kigaliActive ? 5 : 1.5;
+    const k = Math.min(maxK, currentZoomTransform.k * 1.2);
     setMapZoom(k);
     if (!opts.silent) broadcastChange('zoom', { k, x: currentZoomTransform.x, y: currentZoomTransform.y });
   }
@@ -984,6 +1268,17 @@ window.toggleDistrictPanel = (opts = {}) => {
   const btn   = document.getElementById('distBtn');
   const open  = panel?.classList.toggle('open');
   btn?.classList.toggle('on', open);
+  if (open) {
+    const sectPanel = document.getElementById('sectPanel');
+    const sectBtn = document.getElementById('sectBtn');
+    if (sectPanel?.classList.contains('open')) {
+      sectPanel.classList.remove('open');
+      sectBtn?.classList.remove('on');
+      window.closeSectorPopup?.();
+      document.getElementById('mapWrap')?.classList.remove('sect-open');
+      if (!opts.silent) broadcastChange('sectorPanel', false);
+    }
+  }
   if (!opts.silent) {
     broadcastChange('districtPanel', open);
   }
@@ -992,9 +1287,24 @@ window.toggleDistrictPanel = (opts = {}) => {
 window.focusDistrict = (name, opts = {}) => {
   document.querySelectorAll('.dist-row').forEach(r => r.classList.remove('active'));
   document.querySelector(`.dist-row[data-district="${name}"]`)?.classList.add('active');
-  const d = DISTRICTS.find(x => x.name === name);
+  const d = DISTRICTS.find(x => x.name.toLowerCase() === name.toLowerCase());
   if (!d) return;
   currentFocusedDistrict = d;
+
+  if (name.toLowerCase() === 'musanze') {
+    currentSectorDistrict = 'Musanze';
+    const sp = document.getElementById('sectPanel');
+    if (sp?.classList.contains('open')) {
+      window.switchSectorDistrict('Musanze');
+    }
+  } else if (['gasabo', 'kicukiro', 'nyarugenge'].includes(name.toLowerCase())) {
+    currentSectorDistrict = 'Kigali';
+    const sp = document.getElementById('sectPanel');
+    if (sp?.classList.contains('open')) {
+      window.switchSectorDistrict('Kigali');
+    }
+  }
+
   if (currentMode === 'crt') {
     focusGmDistrict(d.name, d.lat, d.lng);
   } else {
@@ -1008,9 +1318,123 @@ window.focusDistrict = (name, opts = {}) => {
 window.clearDistHighlight = (opts = {}) => {
   currentFocusedDistrict = null;
   clearDistrictHighlight();
+  clearGmDistrictHighlight();
   document.querySelectorAll('.dist-row').forEach(r => r.classList.remove('active'));
   if (!opts.silent) {
     broadcastChange('district', null);
+  }
+};
+
+window.focusSector = (name, opts = {}) => {
+  document.querySelectorAll('.sect-row').forEach(r => r.classList.remove('active'));
+  document.querySelector(`.sect-row[data-sector="${name}"]`)?.classList.add('active');
+  const s = ALL_SECTORS.find(x => x.name.toLowerCase() === name.toLowerCase());
+  if (!s) return;
+  currentFocusedSector = s;
+  showSectorPopup(s);
+
+  // If in CRT mode, focus in Google Maps satellite mode at Z15 with yellow boundary marker
+  if (currentMode === 'crt') {
+    focusGmSector(s.name, s.lat, s.lng);
+  } else {
+    // In Standard mode tab: zoom in geostation mode to sector's geographic limit
+    highlightSector(s.name, s.lng, s.lat);
+  }
+
+  if (!opts.silent) {
+    broadcastChange('sector', { name: s.name, lat: s.lat, lng: s.lng, district: s.district });
+  }
+};
+
+window.clearSectHighlight = (opts = {}) => {
+  currentFocusedSector = null;
+  clearSectorHighlight();
+  clearGmSectorHighlight();
+  document.querySelectorAll('.sect-row').forEach(r => r.classList.remove('active'));
+  window.closeSectorPopup();
+  if (!opts.silent) {
+    broadcastChange('sector', null);
+  }
+};
+
+window.closeSectorPopup = () => {
+  const popup = document.getElementById('sectInfoPopup');
+  if (popup) popup.style.display = 'none';
+};
+
+window.zoomToCurrentSector = () => {
+  if (currentFocusedSector) {
+    if (currentMode === 'crt') {
+      focusGmSector(currentFocusedSector.name, currentFocusedSector.lat, currentFocusedSector.lng);
+    } else {
+      highlightSector(currentFocusedSector.name, currentFocusedSector.lng, currentFocusedSector.lat);
+    }
+  }
+};
+
+window.zoomToSectorSatellite = () => {
+  if (currentFocusedSector) {
+    if (currentMode !== 'crt') {
+      window.setMode('crt');
+    }
+    focusGmSector(currentFocusedSector.name, currentFocusedSector.lat, currentFocusedSector.lng);
+  }
+};
+
+window.filterSectorList = (val) => {
+  buildSectorTable(val);
+};
+
+window.resetMapZoom = () => {
+  if (currentMode === 'crt' && isGmReady()) {
+    resetGmView();
+  } else {
+    resetMapZoom();
+    syncMapZoomControl();
+  }
+};
+
+window.toggleSectorPanel = (opts = {}) => {
+  const panel = document.getElementById('sectPanel');
+  const btn = document.getElementById('sectBtn');
+  const open = panel?.classList.toggle('open');
+  btn?.classList.toggle('on', !!open);
+  const wrap = document.getElementById('mapWrap');
+  const sPan = document.getElementById('sPan');
+
+  if (open) {
+    wrap?.classList.add('sect-open');
+    // When in sector tab, situation overview must be off
+    if (sPan && !sPan.classList.contains('panel-closed')) {
+      sPan.classList.add('panel-closed');
+      sPan.dataset.closedBySector = 'true';
+    }
+    // Mutual exclusivity: when SECT is ON, DIST must go OFF
+    const distPanel = document.getElementById('distPanel');
+    const distBtn = document.getElementById('distBtn');
+    if (distPanel?.classList.contains('open')) {
+      distPanel.classList.remove('open');
+      distBtn?.classList.remove('on');
+      if (!opts.silent) broadcastChange('districtPanel', false);
+    }
+    // If Musanze was active or clicked, open Musanze sectors tab
+    if (currentFocusedDistrict?.name?.toLowerCase() === 'musanze') {
+      window.switchSectorDistrict('Musanze');
+    } else {
+      buildSectorTable();
+    }
+    initSectors(ALL_SECTORS);
+  } else {
+    wrap?.classList.remove('sect-open');
+    window.closeSectorPopup?.();
+    // Restore situation overview if it was closed by sector panel
+    if (sPan && sPan.dataset.closedBySector === 'true') {
+      sPan.classList.remove('panel-closed');
+      delete sPan.dataset.closedBySector;
+    }
+  }
+  if (!opts.silent) {
+    broadcastChange('sectorPanel', open);
   }
 };
 

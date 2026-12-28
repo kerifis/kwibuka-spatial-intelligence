@@ -132,6 +132,7 @@ export default defineConfig(({ mode }) => {
         input: {
           main: resolve(__dirname, 'index.html'),
           museum: resolve(__dirname, 'museum.html'),
+          memorial: resolve(__dirname, 'memorial.html'),
         },
       },
     },

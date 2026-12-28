@@ -94,7 +94,12 @@ export function updateStats(cumulativeLives, rate, activeEvents, day) {
  */
 export function renderEventList(activeEvents) {
   const el = document.getElementById('evList');
+  if (!el) return;
+
+  const lbl = document.getElementById('activeEventsLbl');
+
   if (!activeEvents.length) {
+    if (lbl) lbl.textContent = 'Active events (0)';
     el.innerHTML = '<div style="text-align:center;padding:12px;color:var(--tx3);font-size:9px;letter-spacing:1px">Advance timeline</div>';
     return;
   }
@@ -103,7 +108,11 @@ export function renderEventList(activeEvents) {
     .filter(e => e.type !== 'Memorial')
     .sort((a, b) => b.day - a.day || b.lives - a.lives);
 
-  el.innerHTML = sorted.slice(0, 12).map(ev => {
+  if (lbl) {
+    lbl.textContent = `Active events (${sorted.length})`;
+  }
+
+  el.innerHTML = sorted.map(ev => {
     const typeClass = (ev.type === 'Massacre' || ev.type === 'Resistance') ? 'massacre'
       : (ev.type === 'Military' || ev.type === 'Intervention') ? 'military' : '';
     return `<div class="evi ${typeClass}" onclick="window.__showEventById(${ev.id})">` +

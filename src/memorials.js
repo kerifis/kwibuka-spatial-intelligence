@@ -10,14 +10,21 @@ export let showMemorials = false;
 
 export function toggleMemorials() {
   showMemorials = !showMemorials;
-  document.getElementById('memSw').classList.toggle('on', showMemorials);
+  document.getElementById('memSw')?.classList.toggle('on', showMemorials);
+  document.body.classList.toggle('mass-grave-off', !showMemorials);
 }
 
 function randomPointInRwanda() {
   for (let i = 0; i < 100; i++) {
     const lat = -1.06 - Math.random() * 1.74;
     const lng = 28.86 + Math.random() * 2.04;
-    if (isPointInRwanda(lng, lat)) return { lat, lng };
+    if (typeof isPointInRwanda === 'function') {
+      try {
+        if (isPointInRwanda(lng, lat)) return { lat, lng };
+      } catch (_) {}
+    } else {
+      if (lat >= -2.84 && lat <= -1.05 && lng >= 28.86 && lng <= 30.90) return { lat, lng };
+    }
   }
   return { lat: -1.9403, lng: 29.8739 };
 }

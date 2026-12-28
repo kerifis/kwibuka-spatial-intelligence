@@ -79,14 +79,20 @@
       <button class="fbtn" id="rpfBtn" data-layer="rpf" onclick="toggleRpf()">RPF</button>
       <button class="fbtn" data-m="hist" onclick="toggleHist()">HIST</button>
       <button class="fbtn on" id="distBtn" onclick="toggleDistrictPanel()" title="District Index">DIST</button>
+      <button class="fbtn" id="sectBtn" onclick="toggleSectorPanel()" title="Kigali 35 Sectors (Imirenge)">SECT</button>
       <button class="fbtn" data-m="nvg" onclick="setMode('nvg')">NVG</button>
       <button class="fbtn" data-m="crt" onclick="setMode('crt')">CRT</button>
       <button class="fbtn" data-m="flir" onclick="setMode('flir')">FLIR</button>
-      <button class="fbtn" id="countBtn" onclick="toggleDeathCount()">COUNT</button>
     </div>
-    <div class="mem-toggle">
-      <div class="mem-sw" id="memSw" onclick="toggleMemorials()"></div>
-      <label onclick="toggleMemorials()">MASS GRAVE</label>
+    <div class="hdr-toggles">
+      <div class="mem-toggle">
+        <div class="mem-sw" id="memSw" onclick="toggleMemorials()"></div>
+        <label onclick="toggleMemorials()">MASS GRAVE</label>
+      </div>
+      <div class="mem-toggle">
+        <div class="mem-sw heat-sw on" id="heatSw" onclick="toggleHeatmap()"></div>
+        <label onclick="toggleHeatmap()">HEAT MAP</label>
+      </div>
     </div>
     <button class="fbtn" id="castBtn" onclick="castToTV()" title="Cast to TV">⊡ CAST</button>
     <button class="fbtn on" data-m="std" onclick="setMode('std')">STD</button>
@@ -105,21 +111,24 @@
     <div class="loading" id="ldg">INITIALIZING SPATIAL ENGINE</div>
     <svg id="mSvg"></svg>
     <div id="gMapContainer"></div>
-    <div class="gm-visit-shell" id="gVisitShell">
-      <form class="gm-visit-form" onsubmit="searchKigaliPlace(); return false;">
-        <label for="gVisitInput">VISIT KIGALI</label>
-        <div class="gm-visit-row">
-          <input id="gVisitInput" type="search" placeholder="Search a place" autocomplete="off" />
-          <button id="gVisitBtn" type="submit">GO</button>
-        </div>
-      </form>
-      <div class="gm-visit-note" id="gVisitNote">Search landmarks, memorials, hotels, and public places.</div>
-    </div>
-    <div class="gm-street-shell" id="gStreetShell">
-      <button class="gm-street-btn" id="gStreetBtn" onclick="toggleStreetView()" type="button" disabled>
-        STREET VIEW
-      </button>
-      <div class="gm-street-note" id="gStreetNote">Zoom further in to check nearby Street View coverage.</div>
+    <div class="gm-crt-hud" id="gmCrtHud">
+      <button class="gm-hud-close" id="gmHudClose" onclick="window.closeGmHud()" title="Dismiss">✕</button>
+      <div class="gm-visit-shell" id="gVisitShell">
+        <form class="gm-visit-form" onsubmit="searchKigaliPlace(); return false;">
+          <label for="gVisitInput">VISIT KIGALI</label>
+          <div class="gm-visit-row">
+            <input id="gVisitInput" type="search" placeholder="Search a place" autocomplete="off" />
+            <button id="gVisitBtn" type="submit">GO</button>
+          </div>
+        </form>
+        <div class="gm-visit-note" id="gVisitNote">Search landmarks, memorials, hotels, and public places.</div>
+      </div>
+      <div class="gm-street-shell" id="gStreetShell">
+        <button class="gm-street-btn" id="gStreetBtn" onclick="toggleStreetView()" type="button" disabled>
+          STREET VIEW
+        </button>
+        <div class="gm-street-note" id="gStreetNote">Zoom further in to check nearby Street View coverage.</div>
+      </div>
     </div>
     <!-- HIST-mode documented family cohort panel -->
     <div class="hist-dist-panel" id="histDistPanel">
@@ -149,10 +158,11 @@
     <div class="vig-ov" id="vigOv"></div>
     <div class="flk-ov" id="flkOv"></div>
     <div class="zoom-ctl">
-      <button class="zoom-btn" onclick="window.zoomIn()">+</button>
-      <input type="range" id="zoomSlider" min="1" max="1.5" step="0.05" value="1" oninput="window.setZoom(this.value)" />
+      <button class="zoom-btn" onclick="window.zoomIn()" title="Zoom in">+</button>
+      <button class="zoom-btn zoom-home-btn" onclick="window.resetMapZoom()" title="Reset extent (Home)">⌂</button>
+      <input type="range" id="zoomSlider" min="1" max="8" step="0.1" value="1" oninput="window.setZoom(this.value)" />
       <span class="zoom-val" id="zoomVal">1.0×</span>
-      <button class="zoom-btn" onclick="window.zoomOut()">−</button>
+      <button class="zoom-btn" onclick="window.zoomOut()" title="Zoom out">−</button>
     </div>
     <div class="tt" id="ttip"></div>
 
@@ -166,6 +176,52 @@
         <button class="dist-reset-btn" onclick="clearDistHighlight()">✕ CLEAR SELECTION</button>
       </div>
       <div class="dist-panel-body" id="distPanelBody"></div>
+    </div>
+
+    <!-- Kigali & Musanze Sector panel -->
+    <div class="sect-panel" id="sectPanel">
+      <div class="sect-panel-hdr">
+        <div class="sect-panel-title-wrap">
+          <span class="sect-panel-title" id="sectPanelTitle">KIGALI & MUSANZE SECTORS</span>
+          <span class="sect-panel-sub" id="sectPanelSub">MASTER PLAN // IMIRENGE</span>
+        </div>
+        <button class="sect-panel-close" onclick="toggleSectorPanel()">✕</button>
+      </div>
+      <!-- Sector district selector tabs -->
+      <div class="sect-tab-bar">
+        <button class="sect-tab-btn active" id="sectTabKigali" onclick="window.switchSectorDistrict('Kigali')">KIGALI (35)</button>
+        <button class="sect-tab-btn" id="sectTabMusanze" onclick="window.switchSectorDistrict('Musanze')">MUSANZE (15)</button>
+      </div>
+      <div class="sect-search-wrap">
+        <input type="text" class="sect-search-input" id="sectSearchInput" placeholder="Filter sectors..." oninput="window.filterSectorList(this.value)" autocomplete="off" />
+      </div>
+      <div class="sect-panel-reset">
+        <button class="sect-reset-btn" onclick="clearSectHighlight()">✕ CLEAR SELECTION</button>
+      </div>
+      <div class="sect-panel-body" id="sectPanelBody"></div>
+    </div>
+
+    <!-- Sector Info Popup (UGIIS Master Plan Style, placed on LEFT) -->
+    <div class="sect-info-popup" id="sectInfoPopup" style="display:none">
+      <div class="sip-hdr">
+        <div class="sip-title-wrap">
+          <span class="sip-badge">UGIIS MASTER PLAN 2050</span>
+          <h4 class="sip-title" id="sipTitle">SECTOR INFO</h4>
+        </div>
+        <button class="sip-close" onclick="window.closeSectorPopup()">✕</button>
+      </div>
+      <div class="sip-body">
+        <div class="sip-row"><span class="sip-k">District</span><span class="sip-v" id="sipDistrict">District</span></div>
+        <div class="sip-row"><span class="sip-k">Province / City</span><span class="sip-v" id="sipProvince">Province</span></div>
+        <div class="sip-row"><span class="sip-k">Subdivisions</span><span class="sip-v" id="sipCells">Cells</span></div>
+        <div class="sip-row"><span class="sip-k">Coordinates</span><span class="sip-v" id="sipCoords">Coordinates</span></div>
+        <div class="sip-row sip-row-block"><span class="sip-k">Master Plan Role</span><span class="sip-v" id="sipMasterPlan">Master Plan Role</span></div>
+        <div class="sip-row sip-row-block"><span class="sip-k">Key Landmarks</span><span class="sip-v" id="sipLandmarks">Landmarks</span></div>
+      </div>
+      <div class="sip-footer">
+        <button class="sip-action-btn" onclick="window.zoomToCurrentSector()">⌖ ZOOM TO SECTOR</button>
+        <button class="sip-action-btn sip-crt-btn" onclick="window.zoomToSectorSatellite()" style="margin-top:4px;border-color:rgba(0,255,136,0.4);color:#00ff88;background:rgba(0,255,136,0.06)">🛰️ SATELLITE VIEW (Z15)</button>
+      </div>
     </div>
   </div>
 
@@ -287,8 +343,8 @@
       <div class="dc-bar"><div class="dc-fill" id="dcFill" style="width:0%"></div></div>
       <div class="dc-peak" id="dcPeak">Peak: — lives/day</div>
     </div>
-    <div class="scard"><div class="sl">Cumulative lives lost</div><div class="sv r" id="sLives">0</div><div class="ss">sigmoid model // 1,000,000 total</div></div>
-    <div class="scard"><div class="sl">Documented event sites</div><div class="sv g" id="sSites">0</div></div>
+    <div class="scard scard-casualty"><div class="sl">Cumulative lives lost</div><div class="sv r" id="sLives">0</div><div class="ss">sigmoid model // 1,000,000 total</div></div>
+    <div class="scard scard-casualty"><div class="sl">Documented event sites</div><div class="sv g" id="sSites">0</div></div>
     <div class="scard save-card">
       <div class="sl">Lives saved by RPF</div>
       <div class="sv g" id="sSaved">1</div>
@@ -298,7 +354,7 @@
     <div class="scard"><div class="sl">Memorial sites mapped</div><div class="sv" id="sMem" style="color:rgba(255,255,255,.6)">133</div><div class="ss">Click diamond markers on map</div></div>
     <div id="provDistLbl" class="slbl" style="margin-top:2px">Provincial distribution</div>
     <div id="provBars"></div>
-    <div class="slbl" style="margin-top:2px">Active events</div>
+    <div class="slbl" id="activeEventsLbl" style="margin-top:2px">Active events</div>
     <div class="evlist" id="evList"><div style="text-align:center;padding:12px;color:var(--tx3);font-size:9px;letter-spacing:1px">Advance timeline</div></div>
   </div>
 

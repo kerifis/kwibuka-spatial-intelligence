@@ -31,6 +31,24 @@ const DISTRICT_ALIASES = new Map([
   ['kigali city', 'Gasabo'],
 ]);
 
+/** Well-known common aliases → canonical sector name */
+const SECTOR_ALIASES = new Map([
+  ['kigali memorial', 'Gisozi'],
+  ['genocide memorial', 'Gisozi'],
+  ['kigali genocide memorial', 'Gisozi'],
+  ['convention centre', 'Kimihurura'],
+  ['convention center', 'Kimihurura'],
+  ['kcc', 'Kimihurura'],
+  ['airport', 'Kanombe'],
+  ['kgl', 'Kanombe'],
+  ['kigali airport', 'Kanombe'],
+  ['nyabugogo', 'Muhima'],
+  ['gorilla', 'Kinigi'],
+  ['volcanoes', 'Kinigi'],
+  ['musanze caves', 'Kimonyi'],
+  ['caves', 'Kimonyi'],
+]);
+
 /**
  * Create a Kwibuka action runner bound to live dashboard modules.
  */
@@ -161,6 +179,41 @@ export function createKwibukActionRunner(opts) {
 
     if (name === 'clear_district_highlight') {
       opts.clearDistHighlight();
+      return { ok: true, action: name };
+    }
+
+    /* ── Sector Focus ──────────────────────────────────────── */
+
+    if (name === 'focus_sector') {
+      const query = String(args.name || '').trim();
+      if (!query) {
+        return { ok: false, action: name, error: 'Sector name is required' };
+      }
+      const lower = query.toLowerCase();
+      const aliased = SECTOR_ALIASES.get(lower);
+      const sectors = opts.sectors || [];
+      const match = sectors.find(s => {
+        const n = s.name.toLowerCase();
+        const a = aliased?.toLowerCase();
+        return n === lower || (a && n === a) ||
+               n.includes(lower) || lower.includes(n);
+      });
+      if (!match) {
+        return { ok: false, action: name, error: `Sector not found: ${query}` };
+      }
+      opts.focusSector(match.name);
+      return {
+        ok: true,
+        action: name,
+        sector: match.name,
+        district: match.district,
+        role: match.role || null,
+        landmark: match.landmark || null,
+      };
+    }
+
+    if (name === 'clear_sector_highlight') {
+      opts.clearSectHighlight();
       return { ok: true, action: name };
     }
 
@@ -307,6 +360,10 @@ export function createKwibukActionRunner(opts) {
         opts.toggleMemorials();
         return { ok: true, action: name, layer: 'memorials', visible: opts.getMemorialsVisible() };
       }
+      if (layer === 'heatmap' || layer === 'heat' || layer === 'heat_map') {
+        opts.toggleHeatmap?.();
+        return { ok: true, action: name, layer: 'heatmap', visible: opts.getHeatmapVisible?.() };
+      }
       if (layer === 'rpf') {
         opts.toggleRpf();
         return { ok: true, action: name, layer: 'rpf', visible: opts.getRpfVisible() };
@@ -334,6 +391,11 @@ export function createKwibukActionRunner(opts) {
     if (name === 'toggle_memorials') {
       opts.toggleMemorials();
       return { ok: true, action: name, visible: opts.getMemorialsVisible() };
+    }
+
+    if (name === 'toggle_heatmap') {
+      opts.toggleHeatmap?.();
+      return { ok: true, action: name, visible: opts.getHeatmapVisible?.() };
     }
 
     if (name === 'toggle_rpf') {

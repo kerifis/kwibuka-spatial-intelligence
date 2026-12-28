@@ -52,22 +52,25 @@ body {
 
 #app {
   display: grid;
-  grid-template-rows: 48px 1fr auto;
+  grid-template-rows: auto 1fr auto;
   grid-template-columns: 1fr;
   height: 100vh;
-  position: relative
+  position: relative;
+  overflow: hidden;
 }
 
 .hdr {
   grid-column: 1/-1;
+  grid-row: 1;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 0 8px;
+  padding: 4px 8px;
   background: var(--bg1);
   border-bottom: 1px solid var(--bdr);
-  z-index: 10
+  z-index: 30;
+  position: relative;
 }
 
 .hdr-title {
@@ -162,21 +165,68 @@ body {
   display: none
 }
 
-.gm-visit-shell,
-.gm-street-shell {
+/* ── CRT HUD: bottom-left Visit Kigali + Street View panel ─────────── */
+.gm-crt-hud {
   position: absolute;
-  right: 12px;
+  bottom: 56px; /* sit above the timeline bar */
+  left: 12px;
   z-index: 40;
   display: none;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 6px;
+  width: min(280px, calc(100vw - 24px));
+  opacity: 1;
+  transition: opacity 0.5s ease
+}
+
+.gm-crt-hud.visible {
+  display: flex
+}
+
+.gm-crt-hud.hiding {
+  opacity: 0;
   pointer-events: none
 }
 
+/* Close button — top-right corner of HUD */
+.gm-hud-close {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 184, 0, 0.45);
+  background: rgba(4, 8, 14, 0.92);
+  color: var(--amb);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+  z-index: 2
+}
+
+.gm-hud-close:hover {
+  background: rgba(255, 184, 0, 0.18);
+  color: #fff
+}
+
+.gm-visit-shell,
+.gm-street-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  pointer-events: auto
+}
+
 .gm-visit-shell {
-  top: 58px;
-  width: min(280px, calc(100vw - 24px))
+  width: 100%
 }
 
 .gm-visit-form {
@@ -244,7 +294,7 @@ body {
   font-size: 8px;
   letter-spacing: 1px;
   line-height: 1.45;
-  text-align: right
+  text-align: left
 }
 
 .gm-visit-note {
@@ -252,7 +302,7 @@ body {
 }
 
 .gm-street-shell {
-  top: 174px;
+  width: 100%
 }
 
 .gm-street-btn {
@@ -328,6 +378,21 @@ body {
   display: none
 }
 
+/* Mass Grave Toggle OFF State: Hide all red casualty metrics, lives lost counter, rate bar, legend, and casualty cards */
+body.mass-grave-off .counter-big,
+body.mass-grave-off #bigCount,
+body.mass-grave-off .counter-label,
+body.mass-grave-off .rate-bar,
+body.mass-grave-off #rateBar,
+body.mass-grave-off .legend,
+body.mass-grave-off .daily-counter,
+body.mass-grave-off #dailyCounter,
+body.mass-grave-off .scard-casualty,
+body.mass-grave-off .dist-heat-circle,
+body.mass-grave-off .dist-heat-wrapper {
+  display: none !important;
+}
+
 .hist-family-label {
   cursor: pointer
 }
@@ -374,12 +439,9 @@ body {
 }
 
 .prov-layer {
-  transition: opacity .2s
-}
-
-.prov-layer.hidden {
-  opacity: 0;
-  pointer-events: none
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .fgrp {
@@ -472,13 +534,14 @@ body {
 
 .stat-pan {
   position: absolute;
-  top: 48px;
+  grid-row: 2;
+  top: 0;
   left: 0;
   bottom: 0;
-  z-index: 15;
+  z-index: 20;
   background: var(--bg1);
   border-right: 1px solid var(--bdr);
-  padding: 6px 5px;
+  padding: 8px 8px 36px;
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;
@@ -491,7 +554,9 @@ body {
   resize: horizontal;
   transform: translateX(0);
   transition: transform 0.25s ease;
-  box-shadow: 4px 0 20px rgba(0,0,0,.5)
+  box-shadow: 4px 0 20px rgba(0,0,0,.5);
+  scrollbar-width: thin;
+  scrollbar-color: var(--bdr) transparent;
 }
 
 .stat-pan.panel-closed {
@@ -644,9 +709,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 1;
   min-height: 0;
-  overflow-y: auto
+  overflow-y: visible;
+  padding-bottom: 16px;
 }
 
 .evlist::-webkit-scrollbar {
@@ -1285,18 +1350,34 @@ body {
   border: 1px solid rgba(255, 184, 0, .15)
 }
 
+.hdr-toggles {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  margin: 0 4px;
+}
+
 .mem-toggle {
   display: flex;
   align-items: center;
-  gap: 3px;
-  margin-left: 4px
+  gap: 4px;
+  cursor: pointer;
+  user-select: none;
 }
 
 .mem-toggle label {
-  font-size: 9px;
+  font-size: 8px;
   color: var(--tx2);
-  letter-spacing: 1px;
-  cursor: pointer
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: var(--mono);
+  transition: color .15s;
+}
+
+.mem-toggle:hover label {
+  color: var(--tx0);
 }
 
 .audio-player {
@@ -1630,35 +1711,46 @@ body.hide-cursor * {
 
 .mem-sw {
   position: relative;
-  width: 28px;
-  height: 14px;
+  width: 22px;
+  height: 11px;
   background: var(--bg0);
   border: 1px solid var(--bdr);
-  border-radius: 7px;
+  border-radius: 6px;
   cursor: pointer;
-  transition: all .2s
+  transition: all .2s;
+  flex-shrink: 0;
 }
 
 .mem-sw::after {
   content: '';
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 8px;
-  height: 8px;
+  top: 1px;
+  left: 1px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--tx3);
-  transition: all .2s
+  transition: all .2s;
 }
 
 .mem-sw.on {
   border-color: var(--grn);
-  background: rgba(0, 255, 136, .1)
+  background: rgba(0, 255, 136, .12);
 }
 
 .mem-sw.on::after {
-  left: 16px;
-  background: var(--grn)
+  left: 12px;
+  background: var(--grn);
+}
+
+.mem-sw.heat-sw.on {
+  border-color: #ff3355;
+  background: rgba(255, 51, 85, .15);
+}
+
+.mem-sw.heat-sw.on::after {
+  left: 12px;
+  background: #ff3355;
 }
 
 .memorial-diamond {
@@ -2340,17 +2432,19 @@ body.hide-cursor * {
 
   /* Left panel: off-canvas slide-in */
   .stat-pan {
-    position: fixed;
-    top: 48px;
+    position: absolute;
+    grid-row: 2;
+    top: 0;
     left: 0;
-    bottom: 56px;
+    bottom: 0;
     width: 285px;
     max-width: 88vw;
-    z-index: 40;
+    z-index: 25;
     transform: translateX(-100%);
     transition: transform .25s ease;
     resize: none;
-    border-right: 1px solid var(--bdr2)
+    border-right: 1px solid var(--bdr2);
+    padding-bottom: 48px;
   }
 
   .stat-pan.mob-open {
@@ -3222,6 +3316,553 @@ body.hide-cursor * {
 
 @media (max-width: 600px) {
   .dist-panel { width: 180px }
+}
+
+/* ── Kigali Sector Panel (RIGHT side - Master Plan Style) ── */
+.sect-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: auto;
+  width: 240px;
+  bottom: 0;
+  background: rgba(6, 10, 18, 0.97);
+  border-left: 1px solid rgba(255, 184, 0, 0.28);
+  border-right: none;
+  display: flex;
+  flex-direction: column;
+  z-index: 20;
+  transform: translateX(100%);
+  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.25s ease;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.65);
+}
+
+.sect-panel.open {
+  transform: translateX(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Header SECT button highlight */
+.fbtn#sectBtn.on {
+  color: #ffb800;
+  border-color: rgba(255, 184, 0, 0.6);
+  background: rgba(255, 184, 0, 0.12);
+}
+
+/* Hide province lives-lost overlay cards when Kigali is active */
+.map-wrap.kigali-active .prov-layer { display: none !important }
+
+/* Kigali-active zoom control: amber accent to match masterplan style */
+.map-wrap.kigali-active .zoom-ctl {
+  border-color: rgba(255, 184, 0, 0.35);
+  background: rgba(4, 8, 14, 0.94);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6), 0 0 12px rgba(255, 184, 0, 0.15);
+}
+.map-wrap.kigali-active .zoom-btn {
+  color: #ffb800;
+  border-color: rgba(255, 184, 0, 0.35);
+}
+.map-wrap.kigali-active .zoom-btn:hover {
+  border-color: #ffb800;
+  background: rgba(255, 184, 0, 0.12);
+}
+.map-wrap.kigali-active #zoomSlider { accent-color: #ffb800 }
+.map-wrap.kigali-active .zoom-val { color: #ffb800 }
+
+.zoom-home-btn {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.sect-panel-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 184, 0, 0.2);
+  flex-shrink: 0;
+  background: rgba(14, 10, 4, 0.9);
+}
+
+.sect-panel-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sect-panel-title {
+  font-size: 8.5px;
+  letter-spacing: 2px;
+  color: #ffb800;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.sect-panel-sub {
+  font-size: 6.5px;
+  letter-spacing: 2px;
+  color: rgba(255, 184, 0, 0.55);
+  text-transform: uppercase;
+}
+
+.sect-panel-close {
+  background: transparent;
+  border: none;
+  color: rgba(255, 184, 0, 0.55);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 3px 6px;
+  transition: color 0.15s;
+}
+
+.sect-panel-close:hover { color: #ffb800 }
+
+.sect-search-wrap {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 184, 0, 0.12);
+  background: rgba(8, 12, 20, 0.6);
+  flex-shrink: 0;
+}
+
+.sect-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(4, 7, 12, 0.85);
+  border: 1px solid rgba(255, 184, 0, 0.25);
+  border-radius: 2px;
+  color: #f0f4f8;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  padding: 5px 8px;
+  outline: none;
+  letter-spacing: 0.5px;
+  transition: border-color 0.15s;
+}
+
+.sect-search-input:focus {
+  border-color: #ffb800;
+  box-shadow: 0 0 6px rgba(255, 184, 0, 0.25);
+}
+
+.sect-panel-reset {
+  padding: 5px 10px;
+  border-bottom: 1px solid rgba(255, 184, 0, 0.1);
+  flex-shrink: 0;
+}
+
+.sect-reset-btn {
+  background: transparent;
+  border: 1px solid rgba(255, 184, 0, 0.2);
+  color: rgba(255, 184, 0, 0.6);
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 1.2px;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-radius: 2px;
+  width: 100%;
+  text-transform: uppercase;
+  transition: all .15s;
+}
+
+.sect-reset-btn:hover {
+  border-color: rgba(255, 184, 0, 0.55);
+  color: #ffb800;
+  background: rgba(255, 184, 0, 0.06);
+}
+
+.sect-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0 16px;
+}
+
+.sect-panel-body::-webkit-scrollbar { width: 3px }
+.sect-panel-body::-webkit-scrollbar-track { background: transparent }
+.sect-panel-body::-webkit-scrollbar-thumb { background: rgba(255, 184, 0, 0.3); border-radius: 2px }
+
+.sect-dist-section { margin-bottom: 6px }
+
+.sect-dist-hdr {
+  font-size: 8px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  padding: 8px 12px 4px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.sect-dist-count {
+  font-size: 7.5px;
+  color: rgba(255, 255, 255, 0.45);
+  font-weight: 400;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 5px;
+  border-radius: 2px;
+}
+
+.sect-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  border-radius: 2px;
+  margin: 1px 6px;
+  transition: background 0.12s, transform 0.1s;
+}
+
+.sect-row:hover {
+  background: rgba(255, 184, 0, 0.08);
+  transform: translateX(2px);
+}
+
+.sect-row.active {
+  background: rgba(255, 184, 0, 0.18);
+  outline: 1px solid rgba(255, 184, 0, 0.5);
+}
+
+.sect-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.sect-info-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.sect-name {
+  font-size: 11px;
+  color: var(--tx0);
+  letter-spacing: 0.2px;
+  font-weight: 500;
+}
+
+.sect-coord-sub {
+  font-size: 7px;
+  color: var(--tx3);
+  font-family: var(--mono);
+  letter-spacing: 0.3px;
+}
+
+.sect-action-arrow {
+  color: rgba(255, 184, 0, 0.35);
+  font-size: 12px;
+}
+
+.sect-row.active .sect-name { color: #ffb800; font-weight: 600 }
+.sect-row.active .sect-action-arrow { color: #ffb800 }
+
+.sect-empty-msg {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--tx3);
+  font-size: 9px;
+  font-style: italic;
+}
+
+/* ── Kigali Districts & Sectors Cartography (Reference Administrative Map) ── */
+
+/* Kigali 3 District Red Outlines (Gasabo, Kicukiro, Nyarugenge) */
+.kigali-dist-outline {
+  fill: none;
+  stroke: #e63946;
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+/* Red District Labels matching reference map (Gasabo, Kicukiro, Nyarugenge) */
+.kigali-dist-label-group {
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.kigali-dist-label {
+  fill: #ff3366;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  stroke: rgba(6, 10, 18, 0.92);
+  stroke-width: 3px;
+  paint-order: stroke fill;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Realistic ADM3 Sector geographic limits (Crisp boundary lines) */
+.rw-sect-poly {
+  fill: rgba(255, 255, 255, 0.02);
+  stroke: rgba(230, 235, 245, 0.75);
+  stroke-width: 0.95px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: fill 0.2s ease, stroke 0.2s ease, stroke-width 0.2s ease;
+}
+
+.rw-sect-poly:hover,
+.rw-sect-poly.sect-hover {
+  fill: rgba(255, 184, 0, 0.2);
+  stroke: #ffb800;
+  stroke-width: 1.8px;
+}
+
+.rw-sect-poly.sect-highlighted {
+  fill: rgba(255, 184, 0, 0.32);
+  stroke: #ffd700;
+  stroke-width: 2.2px;
+}
+
+/* Geostationary Sector Labels (Screen-fixed size, centered at polygon centroid) */
+.sect-marker-group {
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity 0.25s ease;
+}
+
+.sect-marker-dot {
+  display: none; /* No circle pin dots obscuring the map, matching reference map */
+}
+
+.sect-marker-label {
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  fill: #e8eff7;
+  stroke: rgba(4, 8, 14, 0.95);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  paint-order: stroke fill;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+  user-select: none;
+  transition: fill 0.15s ease, stroke 0.15s ease, font-size 0.15s ease;
+}
+
+.sect-marker-group:hover .sect-marker-label,
+.sect-marker-group.hovered .sect-marker-label {
+  fill: #ffffff;
+  stroke: #ffb800;
+  font-weight: 700;
+  font-size: 9px;
+}
+
+.sect-marker-group.active .sect-marker-label {
+  fill: #ffd700;
+  stroke: #ff2244;
+  font-weight: 800;
+  font-size: 9.5px;
+}
+
+.sect-tab-bar {
+  display: flex;
+  background: rgba(4, 8, 14, 0.9);
+  border-bottom: 1px solid rgba(255, 184, 0, 0.2);
+  padding: 5px 8px;
+  gap: 6px;
+}
+
+.sect-tab-btn {
+  flex: 1;
+  padding: 6px 4px;
+  background: rgba(255, 184, 0, 0.05);
+  border: 1px solid rgba(255, 184, 0, 0.25);
+  color: var(--tx2);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sect-tab-btn:hover {
+  background: rgba(255, 184, 0, 0.15);
+  color: #ffb800;
+  border-color: rgba(255, 184, 0, 0.5);
+}
+
+.sect-tab-btn.active {
+  background: rgba(255, 184, 0, 0.25);
+  color: #ffb800;
+  border-color: #ffb800;
+  font-weight: 700;
+}
+
+/* ── UGIIS Master Plan Style Info Popup (Positioned on the Left where Situation Overview was) ── */
+.sect-info-popup {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: auto;
+  width: 285px;
+  max-width: calc(100% - 290px);
+  background: rgba(6, 10, 18, 0.95);
+  border: 1px solid rgba(255, 184, 0, 0.38);
+  border-left: 3px solid #ffb800;
+  border-radius: 4px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75), 0 0 16px rgba(255, 184, 0, 0.12);
+  z-index: 28;
+  font-family: var(--mono);
+  animation: sipFadeIn 0.2s ease-out;
+}
+
+@keyframes sipFadeIn {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.sip-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: rgba(18, 14, 6, 0.95);
+  border-bottom: 1px solid rgba(255, 184, 0, 0.25);
+}
+
+.sip-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sip-badge {
+  font-size: 6.5px;
+  letter-spacing: 2px;
+  color: #ffb800;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.sip-title {
+  margin: 0;
+  font-size: 11px;
+  color: #ffffff;
+  font-weight: 600;
+  letter-spacing: 1px;
+}
+
+.sip-close {
+  background: transparent;
+  border: none;
+  color: rgba(255, 184, 0, 0.55);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 6px;
+  line-height: 1;
+  transition: color 0.15s;
+}
+
+.sip-close:hover { color: #ffb800 }
+
+.sip-body {
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 8.5px;
+}
+
+.sip-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.sip-row-block {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.sip-k {
+  color: var(--tx3);
+  font-size: 7.5px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+
+.sip-v {
+  color: var(--tx0);
+  font-size: 9px;
+  text-align: right;
+  line-height: 1.3;
+}
+
+.sip-row-block .sip-v {
+  text-align: left;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.sip-footer {
+  padding: 6px 12px 10px;
+  border-top: 1px solid rgba(255, 184, 0, 0.12);
+  display: flex;
+  gap: 6px;
+}
+
+.sip-action-btn {
+  background: rgba(255, 184, 0, 0.12);
+  border: 1px solid rgba(255, 184, 0, 0.4);
+  color: #ffb800;
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  padding: 5px 10px;
+  border-radius: 2px;
+  cursor: pointer;
+  width: 100%;
+  text-align: center;
+  transition: all 0.15s;
+}
+
+.sip-action-btn:hover {
+  background: rgba(255, 184, 0, 0.25);
+  border-color: #ffb800;
+  color: #ffffff;
+}
+
+@media (max-width: 600px) {
+  .sect-panel { width: 200px }
+  .sect-info-popup {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 90px;
+    width: auto;
+    max-width: none;
+  }
 }
 
 /* ── HIST-mode District Heatmap Panel ── */

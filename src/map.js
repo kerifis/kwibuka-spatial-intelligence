@@ -6,6 +6,10 @@ import * as topojson from 'topojson-client';
 import cities from '../data/cities.json';
 import histFamilies from '../data/histFamilies.json';
 import provinces from '../data/provinces.json';
+import kigaliSectorsJson from '../data/kigaliSectors.json';
+import kigaliDistrictsJson from '../data/kigaliDistricts.json';
+import musanzeSectorsJson from '../data/musanzeSectors.json';
+import musanzeDistrictJson from '../data/musanzeDistrict.json';
 import { provSigmoid } from './sigmoid.js';
 
 const FALLBACK_BORDER = [
@@ -26,12 +30,19 @@ const NEIGHBORS = ['180', '800', '834', '108']; // DRC, Uganda, Tanzania, Burund
 const GEOBOUNDARIES_API = 'https://www.geoboundaries.org/api/current/gbOpen/RWA';
 
 export let projection, pathGen, svg;
-export let gGrid, gMap, gHeat, gRpf, gMark, gLbl, gProv, gDist, gHist;
+export let gGrid, gMap, gHeat, gRpf, gMark, gLbl, gProv, gDist, gHist, gSect;
 export let activeProvince = null;
 export let currentZoomTransform = d3.zoomIdentity;
 let zoomBehavior, zoomRoot, mapContainer;
 let rwProvData = null;
 let rwDistData = null;
+let rwCountryData = null;
+let rwAllSectData = null;
+let rwCountryPromise = null;
+let rwProvPromise = null;
+let rwDistPromise = null;
+let rwAllSectPromise = null;
+let currentMaxZoom = 8; // allow deep geostation sector zoom
 
 export function highlightProvince(name) {
   activeProvince = name;
@@ -97,9 +108,12 @@ function normalizeGeoBoundaryDownloadUrl(url) {
   return url;
 }
 
-async function loadGeoBoundary(level) {
+async function loadGeoBoundary(level, preferSimplified = true) {
   const meta = await d3.json(`${GEOBOUNDARIES_API}/${level}/`);
-  const downloadUrl = normalizeGeoBoundaryDownloadUrl(meta?.gjDownloadURL);
+  const rawUrl = preferSimplified
+    ? (meta?.simplifiedGeometryGeoJSON || meta?.gjDownloadURL)
+    : (meta?.gjDownloadURL || meta?.simplifiedGeometryGeoJSON);
+  const downloadUrl = normalizeGeoBoundaryDownloadUrl(rawUrl);
   const collection = downloadUrl ? await d3.json(downloadUrl) : null;
   if (!collection?.features) return collection;
 
@@ -141,7 +155,7 @@ function districtFocusTransform(bounds, padding = 80) {
     availableW / Math.max(1, x1 - x0),
     availableH / Math.max(1, y1 - y0)
   );
-  const k = Math.max(1, Math.min(1.5, fitScale));
+  const k = Math.max(1, Math.min(currentMaxZoom, fitScale));
 
   return d3.zoomIdentity
     .translate(W / 2 - k * (x0 + x1) / 2, H / 2 - k * (y0 + y1) / 2)
@@ -198,15 +212,17 @@ export async function initMap(container) {
   gMap  = zoomRoot.append('g').attr('class', 'map-layer');
   gHeat = zoomRoot.append('g').attr('class', 'heat-layer');
   gDist = zoomRoot.append('g').attr('class', 'dist-layer');
+  gSect = zoomRoot.append('g').attr('class', 'sector-layer');
   gHist = zoomRoot.append('g').attr('class', 'hist-family-layer');
   gRpf  = zoomRoot.append('g').attr('class', 'rpf-layer');
   gProv = zoomRoot.append('g').attr('class', 'prov-layer');
   gMark = zoomRoot.append('g').attr('class', 'marker-layer');
   gLbl  = zoomRoot.append('g').attr('class', 'label-layer');
 
-  // D3 zoom behavior (wheel + drag + programmatic)
+  // D3 zoom behavior — smooth continuous zoom (matches Kigali masterplan style)
   zoomBehavior = d3.zoom()
-    .scaleExtent([1, 1.5])
+    .scaleExtent([1, currentMaxZoom])
+    .wheelDelta(event => -event.deltaY * (event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002))
     .on('zoom', event => {
       currentZoomTransform = event.transform;
       zoomRoot.attr('transform', event.transform);
@@ -214,6 +230,7 @@ export async function initMap(container) {
       if (slider) slider.value = event.transform.k;
       const val = document.getElementById('zoomVal');
       if (val) val.textContent = event.transform.k.toFixed(1) + 'x';
+      updateSectorGeostationZoom(event.transform.k);
       if (event.sourceEvent) {
         window.__onManualZoomPan?.({ k: event.transform.k, x: event.transform.x, y: event.transform.y });
       }
@@ -271,9 +288,9 @@ export async function initMap(container) {
     gMap.append('path').datum(geo).attr('d', pathGen).attr('class', 'rw-fill');
   }
 
-  // Load interactive interactive ADM1 provinces (geoBoundaries)
+  // Load interactive ADM1 provinces (geoBoundaries)
   try {
-    rwProvData = await loadGeoBoundary('ADM1');
+    rwProvData = await getProvinceGeoJson();
     if (rwProvData?.features?.length) {
       gMap.selectAll('.rw-prov-poly')
         .data(rwProvData.features)
@@ -321,32 +338,23 @@ export async function initMap(container) {
     .datum({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [LAKE_KIVU] } })
     .attr('d', pathGen).attr('class', 'lake');
 
-  // Province overlay cards — structure created once, counts updated via renderProvLabels()
-  Object.entries(provinces).forEach(([name, p]) => {
-    const pt = projection([p.center[1], p.center[0]]); // center: [lat, lng]
-    if (!pt) return;
-    const g = gProv.append('g')
-      .attr('class', 'pov-g')
-      .attr('data-prov', name)
-      .attr('transform', `translate(${pt[0]},${pt[1]})`);
+  // Province overlay cards permanently removed per user request (clean ArcGIS style)
 
-    g.append('rect').attr('x', -42).attr('y', -24).attr('width', 84).attr('height', 44).attr('rx', 3).attr('class', 'pov-bg');
-    g.append('circle').attr('r', 2.5).attr('class', 'pov-dot');
-    g.append('text').attr('y', -9).attr('text-anchor', 'middle').text(name.toUpperCase()).attr('class', 'pov-name');
-    g.append('text').attr('y', 13).attr('text-anchor', 'middle').attr('class', 'pov-count').text('0');
-    g.append('text').attr('y', 23).attr('text-anchor', 'middle').attr('class', 'pov-sub').text('LIVES LOST');
-  });
-
-  // City markers
+  // City markers (wrapped in geostationary groups so labels stay screen-fixed on zoom)
   cities.forEach(c => {
     const p = projection([c.lng, c.lat]);
     if (!p) return;
-    gLbl.append('circle')
-      .attr('cx', p[0]).attr('cy', p[1])
+    const k = currentZoomTransform?.k || 1;
+    const cg = gLbl.append('g')
+      .datum({ ...c, __pt: p })
+      .attr('class', 'city-marker-group')
+      .attr('transform', `translate(${p[0]},${p[1]}) scale(${1 / k})`);
+    cg.append('circle')
+      .attr('cx', 0).attr('cy', 0)
       .attr('r', c.major ? 2.5 : 1.5)
       .attr('class', 'city-dot');
-    gLbl.append('text')
-      .attr('x', p[0] + 5).attr('y', p[1] + 3)
+    cg.append('text')
+      .attr('x', 5).attr('y', 3)
       .text(c.n).attr('class', 'city-lbl')
       .style('font-size', c.major ? '9px' : '7px');
   });
@@ -356,13 +364,15 @@ export async function initMap(container) {
 
 function renderHistFamilyLabels() {
   gHist.selectAll('*').remove();
+  const k = currentZoomTransform?.k || 1;
   histFamilies.forEach(area => {
     const pt = projection([area.lng, area.lat]);
     if (!pt) return;
     const group = gHist.append('g')
+      .datum({ ...area, __pt: pt })
       .attr('class', 'hist-family-label')
       .attr('data-hist-area', area.id)
-      .attr('transform', `translate(${pt[0]},${pt[1]})`)
+      .attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`)
       .on('click', () => window.histFocusArea?.(area.id));
 
     group.append('circle').attr('r', 4).attr('class', 'hist-family-dot');
@@ -394,7 +404,7 @@ export function renderProvLabels(day) {
  * @param {number} scale - Target scale (1–8)
  */
 export function setMapZoom(scale) {
-  const k = Math.max(1, Math.min(1.5, +scale));
+  const k = Math.max(1, Math.min(currentMaxZoom, +scale));
   const W = mapContainer.clientWidth;
   const H = mapContainer.clientHeight;
   svg.transition().duration(220).call(
@@ -403,13 +413,23 @@ export function setMapZoom(scale) {
   );
 }
 
-export function syncMapZoomControl() {
+/**
+ * Update the maximum zoom level dynamically (e.g., expand when Kigali is active).
+ * @param {number} max - New max zoom scale
+ */
+export function setZoomExtent(max) {
+  currentMaxZoom = Math.max(8, +max);
+  if (zoomBehavior) zoomBehavior.scaleExtent([1, currentMaxZoom]);
+}
+
+export function syncMapZoomControl(maxZoom) {
   const slider = document.getElementById('zoomSlider');
   const val = document.getElementById('zoomVal');
+  const max = maxZoom ?? currentMaxZoom;
   if (slider) {
     slider.min = '1';
-    slider.max = '1.5';
-    slider.step = '0.05';
+    slider.max = String(max);
+    slider.step = max > 2 ? '0.1' : '0.05';
     slider.value = currentZoomTransform.k;
   }
   if (val) val.textContent = currentZoomTransform.k.toFixed(1) + 'x';
@@ -435,6 +455,47 @@ export function handleResize(container) {
   gMap.selectAll('path').attr('d', pathGen);
   gDist.selectAll('.rw-dist-poly').attr('d', pathGen);
 
+  // Redraw sector and district boundary paths with updated projection
+  gSect.selectAll('.rw-sect-poly').attr('d', pathGen);
+  gSect.selectAll('.kigali-dist-outline').attr('d', pathGen);
+
+  // Recompute centroids for district label groups and update transforms
+  gSect.selectAll('.kigali-dist-label-group').each(function() {
+    const el = d3.select(this);
+    const d = el.datum();
+    if (!d) return;
+    const c = pathGen.centroid(d);
+    el.datum({ ...d, __c: c });
+    const k = currentZoomTransform?.k || 1;
+    if (c && !isNaN(c[0]) && !isNaN(c[1])) {
+      el.attr('transform', `translate(${c[0]},${c[1]}) scale(${1 / k})`);
+    }
+  });
+
+  // Recompute centroids for sector marker groups and update transforms
+  gSect.selectAll('.sect-marker-group').each(function() {
+    const el = d3.select(this);
+    const d = el.datum();
+    if (!d) return;
+    let pt = null;
+    if (rwSectData?.features) {
+      const lower = d.name?.toLowerCase().trim();
+      const feat = lower && rwSectData.features.find(
+        f => (f.properties?.shapeName || '').toLowerCase().trim() === lower
+      );
+      if (feat) {
+        const c = pathGen.centroid(feat);
+        if (c && !isNaN(c[0]) && !isNaN(c[1])) pt = c;
+      }
+    }
+    if (!pt && d.lng != null && d.lat != null) pt = projection([d.lng, d.lat]);
+    if (pt) {
+      el.datum({ ...d, __pt: pt });
+      const k = currentZoomTransform?.k || 1;
+      el.attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`);
+    }
+  });
+
   // Reposition province cards
   Object.entries(provinces).forEach(([name, p]) => {
     const pt = projection([p.center[1], p.center[0]]);
@@ -453,13 +514,14 @@ export function handleResize(container) {
   }
 
   // Reposition cities
-  gLbl.selectAll('.city-dot').each(function(d, i) {
-    const p = projection([cities[i].lng, cities[i].lat]);
-    d3.select(this).attr('cx', p[0]).attr('cy', p[1]);
-  });
-  gLbl.selectAll('.city-lbl').each(function(d, i) {
-    const p = projection([cities[i].lng, cities[i].lat]);
-    d3.select(this).attr('x', p[0] + 5).attr('y', p[1] + 3);
+  const k = currentZoomTransform?.k || 1;
+  gLbl.selectAll('.city-marker-group').each(function(d) {
+    if (!d) return;
+    const p = projection([d.lng, d.lat]);
+    if (!p) return;
+    d3.select(this)
+      .datum({ ...d, __pt: p })
+      .attr('transform', `translate(${p[0]},${p[1]}) scale(${1 / k})`);
   });
 
   renderHistFamilyLabels();
@@ -485,10 +547,63 @@ export async function initDistricts() {
   }
 }
 
+export async function getRwandaGeoJson() {
+  if (rwCountryData?.features?.length) return rwCountryData;
+  if (!rwCountryPromise) {
+    rwCountryPromise = loadGeoBoundary('ADM0', true)
+      .then(data => {
+        if (data?.features?.length) {
+          rwCountryData = data;
+          return rwCountryData;
+        }
+        return { type: 'FeatureCollection', features: [rwandaFeature] };
+      })
+      .catch(() => ({ type: 'FeatureCollection', features: [rwandaFeature] }));
+  }
+  return rwCountryPromise;
+}
+
+export async function getProvinceGeoJson() {
+  if (rwProvData?.features?.length) return rwProvData;
+  if (!rwProvPromise) {
+    rwProvPromise = loadGeoBoundary('ADM1', true)
+      .then(data => {
+        if (data?.features?.length) rwProvData = data;
+        return rwProvData;
+      })
+      .finally(() => { rwProvPromise = null; });
+  }
+  return rwProvPromise;
+}
+
 export async function getDistrictGeoJson() {
   if (rwDistData?.features?.length) return rwDistData;
-  rwDistData = await loadGeoBoundary('ADM2');
-  return rwDistData;
+  if (!rwDistPromise) {
+    rwDistPromise = loadGeoBoundary('ADM2', true)
+      .then(data => {
+        if (data?.features?.length) rwDistData = data;
+        return rwDistData;
+      })
+      .finally(() => { rwDistPromise = null; });
+  }
+  return rwDistPromise;
+}
+
+export async function getAllSectorGeoJson() {
+  if (rwAllSectData?.features?.length) return rwAllSectData;
+  if (!rwAllSectPromise) {
+    rwAllSectPromise = loadGeoBoundary('ADM3', true)
+      .then(data => {
+        if (data?.features?.length) {
+          rwAllSectData = data;
+          return rwAllSectData;
+        }
+        return getSectorGeoJson();
+      })
+      .catch(() => getSectorGeoJson())
+      .finally(() => { rwAllSectPromise = null; });
+  }
+  return rwAllSectPromise;
 }
 
 /**
@@ -524,8 +639,387 @@ export function highlightDistrict(name) {
 
 /** Remove any district highlight and heat circles. */
 export function clearDistrictHighlight() {
+  if (!gDist) return;
   gDist.selectAll('.rw-dist-poly').classed('dist-highlighted', false);
-  gDist.selectAll('.dist-heat-circle').remove();
+  gDist.selectAll('.dist-heat-wrapper, .dist-heat-circle').remove();
+}
+
+let mapMassGraveVisible = false;
+
+/** Synchronize mass grave layer visibility with map heat/focus indicators */
+export function syncMassGraveVisibility(show) {
+  mapMassGraveVisible = !!show;
+  if (!show) {
+    if (gDist) gDist.selectAll('.dist-heat-wrapper, .dist-heat-circle').remove();
+    if (gHeat) gHeat.selectAll('*').remove();
+  }
+}
+
+/**
+ * Render Kigali sector marker pins and labels in geostationary mode (screen-fixed size).
+ * Labels are centered at the geographic polygon centroid of each sector.
+ * @param {Array} sectors - Array of { name, district, lat, lng }
+ */
+export function renderSectorMarkers(sectors) {
+  if (!gSect || !sectors) return;
+  gSect.selectAll('.sect-marker-group').remove();
+
+  const currentK = currentZoomTransform?.k || 1;
+
+  const groups = gSect.selectAll('.sect-marker-group')
+    .data(sectors, d => d.name)
+    .enter().append('g')
+    .attr('class', 'sect-marker-group')
+    .attr('data-sector', d => d.name)
+    .each(function(d) {
+      let pt = null;
+      if (rwSectData?.features) {
+        const lower = d.name.toLowerCase().trim();
+        const feat = rwSectData.features.find(f => (f.properties?.shapeName || '').toLowerCase().trim() === lower);
+        if (feat) {
+          const c = pathGen.centroid(feat);
+          if (c && !isNaN(c[0]) && !isNaN(c[1])) pt = c;
+        }
+      }
+      if (!pt) pt = projection([d.lng, d.lat]);
+      d3.select(this).datum({ ...d, __pt: pt });
+    })
+    .attr('transform', function() {
+      const pt = d3.select(this).datum().__pt;
+      return pt ? `translate(${pt[0]},${pt[1]}) scale(${1 / currentK})` : '';
+    })
+    .style('cursor', 'pointer')
+    .on('mouseenter', function(event, d) {
+      d3.select(this).classed('hovered', true);
+      const lower = d.name.toLowerCase();
+      gSect.selectAll(`.rw-sect-poly[data-name="${lower}"]`).classed('sect-hover', true);
+    })
+    .on('mouseleave', function(event, d) {
+      d3.select(this).classed('hovered', false);
+      const lower = d.name.toLowerCase();
+      gSect.selectAll(`.rw-sect-poly[data-name="${lower}"]`).classed('sect-hover', false);
+    })
+    .on('click', (event, d) => {
+      if (window.focusSector) window.focusSector(d.name);
+    });
+
+  // Crisp geostationary label centered directly at polygon centroid (no pin dot clutter)
+  groups.append('text')
+    .attr('x', 0)
+    .attr('y', 0)
+    .attr('class', 'sect-marker-label')
+    .attr('text-anchor', 'middle')
+    .attr('dominant-baseline', 'central')
+    .text(d => d.name);
+
+  updateSectorGeostationZoom(currentK);
+}
+
+/**
+ * Synchronize sector boundaries and labels during zoom in geostation mode.
+ * - Sector geographic limits (boundaries) scale realistically without distortion.
+ * - Sector names and district labels are counter-scaled by 1/k so their screen size stays constant.
+ * - Red district boundaries and red district labels demarcate Gasabo, Kicukiro, and Nyarugenge.
+ * @param {number} k - Current zoom scale
+ */
+export function updateSectorGeostationZoom(k) {
+  if (!gSect) return;
+
+  // 1. Realistic Sector Geographic Limits (Borders)
+  // Smoothly fade in boundaries as user zooms into Kigali (k >= 1.2)
+  const sectOpacity = k < 1.2 ? 0 : Math.min(1, (k - 1.2) / 0.4);
+  gSect.selectAll('.rw-sect-poly')
+    .style('opacity', sectOpacity)
+    .style('pointer-events', sectOpacity > 0.3 ? 'auto' : 'none');
+
+  // 2. Kigali District Red Outlines (Gasabo, Kicukiro, Nyarugenge)
+  const distOpacity = k < 1.15 ? 0 : Math.min(1, (k - 1.15) / 0.35);
+  gSect.selectAll('.kigali-dist-outline')
+    .style('opacity', distOpacity);
+
+  // 3. Geostationary Red District Labels (Gasabo, Kicukiro, Nyarugenge)
+  gSect.selectAll('.kigali-dist-label-group').each(function() {
+    const el = d3.select(this);
+    const d = el.datum();
+    const c = d?.__c;
+    if (c) {
+      el.attr('transform', `translate(${c[0]},${c[1]}) scale(${1 / k})`);
+    }
+    const showDistLbl = k >= 1.2 && k <= 4.2;
+    el.style('opacity', showDistLbl ? 0.95 : (k > 4.2 ? 0.4 : 0));
+  });
+
+  // 4. Geostationary Sector Labels (Clean Screen-Fixed Centroid Names)
+  // Scale each group by 1 / k so font size stays constant on screen (never grow!)
+  gSect.selectAll('.sect-marker-group').each(function() {
+    const el = d3.select(this);
+    const d = el.datum();
+    const pt = d?.__pt || (d ? projection([d.lng, d.lat]) : null);
+    if (pt) {
+      el.attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`);
+    }
+    // Only show sector names when zooming into Kigali (k >= 1.5) to prevent text clutter at overview
+    const showLabels = k >= 1.5;
+    el.style('opacity', showLabels ? 1 : 0)
+      .style('pointer-events', showLabels ? 'auto' : 'none');
+  });
+
+  // 4b. Keep larger city & HIST area labels screen-fixed (never scale up on zoom)
+  if (gLbl) {
+    gLbl.selectAll('.city-marker-group').each(function() {
+      const el = d3.select(this);
+      const pt = el.datum()?.__pt;
+      if (pt) el.attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`);
+    });
+  }
+  if (gHist) {
+    gHist.selectAll('.hist-family-label').each(function() {
+      const el = d3.select(this);
+      const pt = el.datum()?.__pt;
+      if (pt) el.attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`);
+    });
+  }
+
+  // 5. Geostationary Sector & District Heat Indicators (Screen-fixed scale, stays compact on zoom)
+  gSect.selectAll('.sect-heat-wrapper').each(function() {
+    const el = d3.select(this);
+    const pt = el.datum();
+    if (pt) el.attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`);
+  });
+
+  gDist.selectAll('.dist-heat-wrapper').each(function() {
+    const el = d3.select(this);
+    const pt = el.datum();
+    if (pt) el.attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`);
+  });
+
+  // Keep pulse indicators crisp with non-scaling stroke
+  gSect.selectAll('.sect-heat-circle')
+    .style('vector-effect', 'non-scaling-stroke');
+  gDist.selectAll('.dist-heat-circle')
+    .style('vector-effect', 'non-scaling-stroke');
+}
+
+/**
+ * Highlight a Kigali sector polygon (ADM3) by name and zoom to it.
+ * Works like focusDistrictAt() with ArcGIS-style smooth easing and dual sonar indicators.
+ * @param {string} name - Sector name (fuzzy-matched against ADM3 shapeName)
+ * @param {number} lng
+ * @param {number} lat
+ */
+export function highlightSector(name, lng, lat) {
+  if (!gSect) return;
+  gSect.selectAll('.rw-sect-poly').classed('sect-highlighted', false);
+  gSect.selectAll('.sect-heat-wrapper, .sect-heat-circle').remove();
+  gSect.selectAll('.sect-marker-group').classed('active', false);
+  gSect.selectAll(`.sect-marker-group[data-sector="${name}"]`).classed('active', true);
+
+  const pt = projection([lng, lat]);
+
+  // Dual sonar pulse indicator matching Kigali masterplan spatial radar style (smaller, crisp, geostationary)
+  if (pt) {
+    const k = currentZoomTransform?.k || 1;
+    const wrapper = gSect.append('g')
+      .datum(pt)
+      .attr('class', 'sect-heat-wrapper')
+      .attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`);
+
+    const ring1 = wrapper.append('circle')
+      .attr('class', 'sect-heat-circle')
+      .attr('cx', 0).attr('cy', 0).attr('r', 2.5)
+      .style('fill', 'none').style('stroke', '#ffb800').style('stroke-width', '1.2px')
+      .style('vector-effect', 'non-scaling-stroke')
+      .style('pointer-events', 'none');
+    ring1.append('animate').attr('attributeName', 'r').attr('from', 2.5).attr('to', 9)
+      .attr('dur', '1.6s').attr('repeatCount', 'indefinite');
+    ring1.append('animate').attr('attributeName', 'opacity').attr('from', 1).attr('to', 0)
+      .attr('dur', '1.6s').attr('repeatCount', 'indefinite');
+
+    const ring2 = wrapper.append('circle')
+      .attr('class', 'sect-heat-circle')
+      .attr('cx', 0).attr('cy', 0).attr('r', 4.5)
+      .style('fill', 'none').style('stroke', 'rgba(255, 184, 0, 0.45)').style('stroke-width', '0.8px')
+      .style('vector-effect', 'non-scaling-stroke')
+      .style('pointer-events', 'none');
+    ring2.append('animate').attr('attributeName', 'r').attr('from', 4.5).attr('to', 15)
+      .attr('dur', '1.6s').attr('repeatCount', 'indefinite');
+    ring2.append('animate').attr('attributeName', 'opacity').attr('from', 0.6).attr('to', 0)
+      .attr('dur', '1.6s').attr('repeatCount', 'indefinite');
+
+    wrapper.append('circle')
+      .attr('class', 'sect-heat-circle')
+      .attr('cx', 0).attr('cy', 0).attr('r', 2)
+      .style('fill', '#ffb800').style('stroke', '#ffffff').style('stroke-width', '0.8px')
+      .style('vector-effect', 'non-scaling-stroke')
+      .style('pointer-events', 'none');
+  }
+
+  // Try ADM3 polygon highlight
+  let polygonBounds = null;
+  if (gSect.selectAll('.rw-sect-poly').size() > 0) {
+    const lower = name.toLowerCase().trim();
+    gSect.selectAll('.rw-sect-poly').each(function(d) {
+      if (polygonBounds) return;
+      const n = (d.properties?.shapeName || '').toLowerCase().trim();
+      if (n === lower || n.includes(lower) || lower.includes(n)) {
+        d3.select(this).classed('sect-highlighted', true);
+        polygonBounds = pathGen.bounds(d);
+      }
+    });
+  }
+
+  // Smooth continuous zoom (ArcGIS WebAppViewer style)
+  const W = mapContainer.clientWidth;
+  const H = mapContainer.clientHeight;
+  if (polygonBounds) {
+    svg.transition().duration(750).ease(d3.easeCubicOut).call(
+      zoomBehavior.transform,
+      districtFocusTransform(polygonBounds, 80)
+    );
+  } else if (pt) {
+    const k = Math.min(currentMaxZoom, 5.0);
+    svg.transition().duration(750).ease(d3.easeCubicOut).call(
+      zoomBehavior.transform,
+      d3.zoomIdentity.translate(W / 2 - k * pt[0], H / 2 - k * pt[1]).scale(k)
+    );
+  }
+}
+
+/** Remove any sector highlight. */
+export function clearSectorHighlight() {
+  if (!gSect) return;
+  gSect.selectAll('.rw-sect-poly').classed('sect-highlighted', false);
+  gSect.selectAll('.sect-heat-wrapper, .sect-heat-circle').remove();
+  gSect.selectAll('.sect-marker-group').classed('active', false);
+}
+
+/**
+ * Reset map zoom smoothly back to default scale (1.0x).
+ */
+export function resetMapZoom() {
+  if (!zoomBehavior) return;
+  svg.transition().duration(650).ease(d3.easeCubicOut).call(
+    zoomBehavior.transform,
+    d3.zoomIdentity
+  );
+}
+
+let rwSectData = null;
+
+/**
+ * Load Kigali & Musanze ADM3 sector boundaries and cache them for MapLibre/D3 and Google Maps.
+ */
+export async function getSectorGeoJson() {
+  if (rwSectData?.features?.length) return rwSectData;
+  try {
+    const kigaliFeats = (kigaliSectorsJson?.features || []).map(normalizeD3Winding);
+    const musanzeFeats = (musanzeSectorsJson?.features || []).map(normalizeD3Winding);
+    rwSectData = {
+      type: 'FeatureCollection',
+      features: [...kigaliFeats, ...musanzeFeats]
+    };
+    return rwSectData;
+  } catch (e) {
+    console.warn('Local sector GeoJSON error, trying remote', e);
+    try {
+      const data = await loadGeoBoundary('ADM3');
+      if (!data?.features) return null;
+      rwSectData = data;
+      return rwSectData;
+    } catch (err) {
+      console.warn('ADM3 sector layer unavailable', err);
+      return null;
+    }
+  }
+}
+
+/**
+ * Initialize Kigali and Musanze sector polygon layers (ADM3), district boundaries, and marker labels.
+ * @param {Array} [sectors] - Optional sector list to render fallback markers immediately
+ */
+export async function initSectors(sectors) {
+  if (!gSect) return;
+
+  // 1. Render Sector Boundaries (ADM3 for Kigali & Musanze)
+  if (gSect.selectAll('.rw-sect-poly').size() === 0) {
+    try {
+      const data = await getSectorGeoJson();
+      if (data?.features?.length) {
+        gSect.selectAll('.rw-sect-poly')
+          .data(data.features)
+          .enter().append('path')
+          .attr('class', 'rw-sect-poly')
+          .attr('d', pathGen)
+          .attr('data-name', d => (d.properties?.shapeName || '').toLowerCase())
+          .attr('data-district', d => (d.properties?.district || '').toLowerCase())
+          .attr('vector-effect', 'non-scaling-stroke')
+          .style('cursor', 'pointer')
+          .on('click', (event, d) => {
+            const name = d.properties?.shapeName || '';
+            if (window.focusSector) window.focusSector(name);
+          })
+          .on('mouseenter', function(event, d) {
+            d3.select(this).classed('sect-hover', true);
+            const name = d.properties?.shapeName;
+            if (name) gSect.selectAll(`.sect-marker-group[data-sector="${name}"]`).classed('hovered', true);
+          })
+          .on('mouseleave', function(event, d) {
+            d3.select(this).classed('sect-hover', false);
+            const name = d.properties?.shapeName;
+            if (name) gSect.selectAll(`.sect-marker-group[data-sector="${name}"]`).classed('hovered', false);
+          });
+      }
+    } catch (e) {
+      console.warn('ADM3 sector layer render error', e);
+    }
+  }
+
+  // 2. Render District Red Boundary Outlines (Gasabo, Kicukiro, Nyarugenge, Musanze)
+  if (gSect.selectAll('.kigali-dist-outline').size() === 0) {
+    try {
+      const allDists = [
+        ...(kigaliDistrictsJson?.features || []),
+        ...(musanzeDistrictJson?.features || [])
+      ].map(normalizeD3Winding);
+
+      gSect.selectAll('.kigali-dist-outline')
+        .data(allDists)
+        .enter().append('path')
+        .attr('class', 'kigali-dist-outline')
+        .attr('d', pathGen)
+        .attr('data-district', d => (d.properties?.shapeName || '').toLowerCase());
+
+      const distGroups = gSect.selectAll('.kigali-dist-label-group')
+        .data(allDists)
+        .enter().append('g')
+        .attr('class', 'kigali-dist-label-group')
+        .attr('data-district', d => (d.properties?.shapeName || '').toLowerCase())
+        .each(function(d) {
+          const c = pathGen.centroid(d);
+          d3.select(this).datum({ ...d, __c: c });
+        })
+        .attr('transform', function() {
+          const c = d3.select(this).datum().__c;
+          const k = currentZoomTransform?.k || 1;
+          return c ? `translate(${c[0]},${c[1]}) scale(${1 / k})` : '';
+        });
+
+      distGroups.append('text')
+        .attr('class', 'kigali-dist-label')
+        .attr('text-anchor', 'middle')
+        .attr('dominant-baseline', 'central')
+        .text(d => d.properties?.shapeName || '');
+    } catch (e) {
+      console.warn('District outline layer error', e);
+    }
+  }
+
+  // 3. Render Geostationary Sector Name Labels
+  if (sectors && gSect.selectAll('.sect-marker-group').size() === 0) {
+    renderSectorMarkers(sectors);
+  }
+
+  updateSectorGeostationZoom(currentZoomTransform?.k || 1);
 }
 
 /**
@@ -557,46 +1051,53 @@ export function zoomToPoint(lng, lat, k = 1.5) {
 export function focusDistrictAt(name, lng, lat, zoom = true) {
   // ── Clear previous state ──────────────────────────────
   gDist.selectAll('.rw-dist-poly').classed('dist-highlighted', false);
-  gDist.selectAll('.dist-heat-circle').remove();
+  gDist.selectAll('.dist-heat-wrapper, .dist-heat-circle').remove();
 
   const pt = projection([lng, lat]);
 
-  // ── Always draw red heat indicator at centre ──────────
-  if (pt) {
-    // Outer expanding sonar ring (SVG SMIL animation)
-    const ring = gDist.append('circle')
+  // ── Draw red heat indicator at centre ONLY when MASS GRAVE is on ──────────
+  if (pt && mapMassGraveVisible) {
+    const k = currentZoomTransform?.k || 1;
+    const wrapper = gDist.append('g')
+      .datum(pt)
+      .attr('class', 'dist-heat-wrapper')
+      .attr('transform', `translate(${pt[0]},${pt[1]}) scale(${1 / k})`);
+
+    // Outer expanding sonar ring (SVG SMIL animation) - smaller & crisp
+    const ring = wrapper.append('circle')
       .attr('class', 'dist-heat-circle')
-      .attr('cx', pt[0]).attr('cy', pt[1])
-      .attr('r', 5)
+      .attr('cx', 0).attr('cy', 0)
+      .attr('r', 3)
       .style('fill', 'none')
       .style('stroke', '#ff2244')
-      .style('stroke-width', '1.5px')
+      .style('stroke-width', '1.2px')
+      .style('vector-effect', 'non-scaling-stroke')
       .style('pointer-events', 'none');
     ring.append('animate')
       .attr('attributeName', 'r')
-      .attr('from', 5).attr('to', 30)
-      .attr('dur', '2s').attr('repeatCount', 'indefinite');
+      .attr('from', 3).attr('to', 11)
+      .attr('dur', '1.8s').attr('repeatCount', 'indefinite');
     ring.append('animate')
       .attr('attributeName', 'opacity')
-      .attr('from', 0.9).attr('to', 0)
-      .attr('dur', '2s').attr('repeatCount', 'indefinite');
+      .attr('from', 0.85).attr('to', 0)
+      .attr('dur', '1.8s').attr('repeatCount', 'indefinite');
 
-    // Radial gradient glow using existing #heat defs
-    gDist.append('circle')
+    // Radial gradient glow using existing #heat defs - much smaller
+    wrapper.append('circle')
       .attr('class', 'dist-heat-circle')
-      .attr('cx', pt[0]).attr('cy', pt[1])
-      .attr('r', 18)
+      .attr('cx', 0).attr('cy', 0)
+      .attr('r', 5.5)
       .style('fill', 'url(#heat)')
       .style('pointer-events', 'none');
 
-    // Solid centre dot
-    gDist.append('circle')
+    // Solid centre dot - smaller
+    wrapper.append('circle')
       .attr('class', 'dist-heat-circle dist-heat-dot')
-      .attr('cx', pt[0]).attr('cy', pt[1])
-      .attr('r', 3.5)
+      .attr('cx', 0).attr('cy', 0)
+      .attr('r', 2)
       .style('fill', '#ff2244')
-      .style('stroke', 'rgba(255,255,255,0.7)')
-      .style('stroke-width', '1px')
+      .style('stroke', 'rgba(255,255,255,0.85)')
+      .style('stroke-width', '0.8px')
       .style('pointer-events', 'none');
   }
 
