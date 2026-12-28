@@ -35,11 +35,11 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq lftp
           export LFTP_PASSWORD
           TARGET_DIR="."
-          if lftp -u "$FTP_USER" "$FTP_HOST" -e "set cmd:fail-exit yes; set ftp:ssl-allow yes; set ssl:verify-certificate no; set ftp:passive-mode yes; set net:max-retries 2; cd public_html; bye" >/dev/null 2>&1; then
+          if lftp --env-password -u "$FTP_USER" "$FTP_HOST" -e "set cmd:fail-exit yes; set ftp:ssl-allow yes; set ssl:verify-certificate no; set ftp:passive-mode yes; set net:max-retries 2; cd public_html; bye" >/dev/null 2>&1; then
             TARGET_DIR="public_html"
           fi
           echo "Uploading ./dist/ to $FTP_HOST:$TARGET_DIR ..."
-          lftp -u "$FTP_USER" "$FTP_HOST" << EOF
+          lftp --env-password -u "$FTP_USER" "$FTP_HOST" << EOF
           set cmd:fail-exit yes
           set ftp:ssl-allow yes
           set ssl:verify-certificate no
