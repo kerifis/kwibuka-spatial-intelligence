@@ -11,11 +11,12 @@ import {
   getAllSectorGeoJson,
 } from './map.js';
 import kivuProvincesJson from '../data/kivuProvinces.json';
+import kivuRuralAdminJson from '../data/kivuRuralAdmin.json';
 import { showMemorials } from './memorials.js';
 
 const RWANDA = { lat: -1.9403, lng: 29.8739 };
 const FALLBACK_API_KEY = 'AIzaSyAq0VFLLNrgLELewy9wzPt_CjpLhJrT740';
-const rawKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+const rawKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.GEMINI_API_KEY;
 const API_KEY = (rawKey && !rawKey.includes('your_google_maps_browser_key_here')) ? rawKey : FALLBACK_API_KEY;
 
 const KIGALI = { lat: -1.9441, lng: 30.0619 };
@@ -46,7 +47,19 @@ const STREET_VIEW_RADIUS_METERS = 120;
 let gmap = null;
 let gmMarkers = [];
 let gmKivuOverlays = [];
+let gmKivuHitOverlays = [];
+let gmKivuTerritoryOverlays = [];
+let gmKivuRuralOverlays = [];
 let gmKivuLabels = [];
+let gmKivuTerritoryLabels = [];
+let gmKivuRuralLabels = [];
+let selectedKivuRuralKey = '';
+let hoveredKivuRuralKey = '';
+let selectedKivuTerritoryKey = '';
+let hoveredKivuTerritoryKey = '';
+let currentKivuFilter = 'all';
+let kivuPanelBuilt = false;
+let kivuHoverCooldownUntil = 0;
 let gmCountryOverlays = [];
 let gmProvinceOverlays = [];
 let gmDistrictOverlays = [];
@@ -486,10 +499,11 @@ export function fitGmToRegion() {
     document.getElementById('distPanel')?.classList.contains('open') ||
     document.getElementById('sectPanel')?.classList.contains('open')
   );
+  const kivuPanelOpen = !!document.getElementById('kivuPanel')?.classList.contains('open');
   gmap.fitBounds(INITIAL_VIEW_BOUNDS, {
     top: 20,
     bottom: 36,
-    left: 20,
+    left: kivuPanelOpen ? 242 : 20,
     right: sidePanelOpen ? 226 : 28,
   });
 }
@@ -497,22 +511,322 @@ export function fitGmToRegion() {
 export function resetGmView() {
   clearGmSectorHighlight();
   applyDistrictHighlightToGoogleMap('');
+  selectedKivuRuralKey = '';
+  hoveredKivuRuralKey = '';
+  selectedKivuTerritoryKey = '';
+  hoveredKivuTerritoryKey = '';
+  syncKivuPanelSelectionUi();
+  syncBoundaryZoomStyles();
   fitGmToRegion();
   syncGmZoomControl();
 }
+
+function escapeAttr(str) {
+  return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+export function buildKivuPanelTable(filter = currentKivuFilter) {
+  currentKivuFilter = filter || 'all';
+  const body = document.getElementById('kivuPanelBody');
+  if (!body) return;
+
+  document.querySelectorAll('.kivu-filter-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.kivuFilter === currentKivuFilter);
+  });
+
+  const allFeatures = (kivuRuralAdminJson?.features || []).map(f => f.properties || {});
+  const filtered = currentKivuFilter === 'all'
+    ? allFeatures
+    : allFeatures.filter(p => p.kind === currentKivuFilter);
+
+  const provinces = [
+    { name: 'Nord-Kivu', color: '#38bdf8' },
+    { name: 'Sud-Kivu', color: '#60a5fa' },
+  ];
+
+  body.innerHTML = provinces.map(({ name: prov, color }) => {
+    const provItems = filtered.filter(p => p.province === prov);
+    if (!provItems.length) return '';
+
+    const byTerr = new Map();
+    provItems.forEach(item => {
+      const list = byTerr.get(item.territory) || [];
+      list.push(item);
+      byTerr.set(item.territory, list);
+    });
+
+    const terrNames = [...byTerr.keys()].sort((a, b) => a.localeCompare(b));
+    const terrHtml = terrNames.map(terr => {
+      const tKey = `${prov}:${terr}`;
+      const tKeyEsc = escapeAttr(tKey);
+      const list = byTerr.get(terr) || [];
+      const rowsHtml = list
+        .slice()
+        .sort((a, b) => {
+          if (a.kind !== b.kind) return a.kind === 'Secteur' ? -1 : 1;
+          return (a.name || '').localeCompare(b.name || '');
+        })
+        .map(item => {
+          const key = `${prov}:${terr}:${item.name}`;
+          const keyEsc = escapeAttr(key);
+          const isSec = item.kind === 'Secteur';
+          const dotColor = isSec ? '#2979ff' : '#60a5fa';
+          const tagCls = isSec ? 'secteur' : 'chefferie';
+          const tagTxt = isSec ? 'SEC' : 'CHEF';
+          return (
+            `<div class="kivu-row" data-kivu-key="${keyEsc}"` +
+            ` onmouseenter="window.hoverKivuRural('${keyEsc}', true)"` +
+            ` onmouseleave="window.hoverKivuRural('${keyEsc}', false)"` +
+            ` onclick="window.focusKivuRural('${keyEsc}')">` +
+            `<span class="kivu-dot" style="background:${dotColor}"></span>` +
+            `<span class="kivu-name" title="${escapeAttr(item.kind + ' de ' + item.name)}">${item.name}</span>` +
+            `<span class="kivu-kind-tag ${tagCls}">${tagTxt}</span>` +
+            `</div>`
+          );
+        })
+        .join('');
+
+      return (
+        `<div class="kivu-terr-group">` +
+        `<div class="kivu-terr-hdr" data-kivu-terr="${tKeyEsc}"` +
+        ` onmouseenter="window.hoverKivuTerritory('${tKeyEsc}', true)"` +
+        ` onmouseleave="window.hoverKivuTerritory('${tKeyEsc}', false)"` +
+        ` onclick="window.focusKivuTerritory('${tKeyEsc}')" title="Zoom to Territoire de ${escapeAttr(terr)}">` +
+        `<span>TERR. ${terr.toUpperCase()}</span>` +
+        `<span class="kivu-terr-count">${list.length}</span>` +
+        `</div>` +
+        rowsHtml +
+        `</div>`
+      );
+    }).join('');
+
+    return (
+      `<div class="kivu-prov-section">` +
+      `<div class="kivu-prov-hdr" style="color:${color}">` +
+      `${prov.toUpperCase()} <span class="kivu-prov-count">${provItems.length}</span>` +
+      `</div>` +
+      terrHtml +
+      `</div>`
+    );
+  }).join('');
+
+  kivuPanelBuilt = true;
+  syncKivuPanelSelectionUi();
+}
+
+function syncKivuPanelSelectionUi(scrollActiveIntoView = false) {
+  let activeEl = null;
+  document.querySelectorAll('.kivu-row').forEach(row => {
+    const k = row.getAttribute('data-kivu-key');
+    const isAct = !!selectedKivuRuralKey && k === selectedKivuRuralKey;
+    const isHov = !!hoveredKivuRuralKey && k === hoveredKivuRuralKey;
+    row.classList.toggle('active', isAct);
+    row.classList.toggle('hovered', isHov && !isAct);
+    if (isAct) activeEl = row;
+  });
+  document.querySelectorAll('.kivu-terr-hdr').forEach(hdr => {
+    const tk = hdr.getAttribute('data-kivu-terr');
+    hdr.classList.toggle('active', !!selectedKivuTerritoryKey && tk === selectedKivuTerritoryKey);
+  });
+  if (scrollActiveIntoView && activeEl) {
+    activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+export function openKivuPanel(opts = {}) {
+  if (!opts.force && Date.now() < kivuHoverCooldownUntil) return;
+  if (!kivuPanelBuilt) buildKivuPanelTable('all');
+
+  const panel = document.getElementById('kivuPanel');
+  const wrap = document.getElementById('mapWrap');
+  const sPan = document.getElementById('sPan');
+
+  // Hide Situation Overview while in Kivu mode
+  document.body.classList.add('kivu-mode');
+  if (sPan) {
+    if (!sPan.classList.contains('panel-closed')) {
+      sPan.classList.add('panel-closed');
+      sPan.dataset.closedByKivu = 'true';
+    }
+    if (sPan.classList.contains('mob-open')) {
+      sPan.classList.remove('mob-open');
+      document.getElementById('mobBackdrop')?.classList.remove('vis');
+      sPan.dataset.closedByKivu = 'true';
+    }
+  }
+
+  // Hide left-side Kigali sector info popup if open so left menus never overlap
+  const sip = document.getElementById('sectInfoPopup');
+  if (sip) sip.style.display = 'none';
+
+  panel?.classList.add('open');
+  wrap?.classList.add('kivu-open');
+}
+
+export function closeKivuPanel(opts = {}) {
+  if (opts.manual) {
+    kivuHoverCooldownUntil = Date.now() + 1400;
+  }
+  const panel = document.getElementById('kivuPanel');
+  const wrap = document.getElementById('mapWrap');
+  panel?.classList.remove('open');
+  wrap?.classList.remove('kivu-open');
+  document.body.classList.remove('kivu-mode');
+
+  hoveredKivuRuralKey = '';
+  hoveredKivuTerritoryKey = '';
+  if (opts.clearSelection !== false) {
+    selectedKivuRuralKey = '';
+    selectedKivuTerritoryKey = '';
+  }
+  syncKivuPanelSelectionUi();
+  syncBoundaryZoomStyles();
+  hideGmTooltip();
+
+  // Restore Situation Overview if it was auto-hidden when entering Kivu mode
+  const sPan = document.getElementById('sPan');
+  if (sPan && sPan.dataset.closedByKivu === 'true') {
+    delete sPan.dataset.closedByKivu;
+    if (sPan.dataset.closedBySector !== 'true') {
+      sPan.classList.remove('panel-closed');
+    }
+  }
+}
+
+export function clearKivuSelection() {
+  selectedKivuRuralKey = '';
+  hoveredKivuRuralKey = '';
+  selectedKivuTerritoryKey = '';
+  hoveredKivuTerritoryKey = '';
+  syncKivuPanelSelectionUi();
+  syncBoundaryZoomStyles();
+  if (gmap) {
+    fitGmToRegion();
+    syncGmZoomControl();
+  }
+}
+
+export function focusGmKivuRural(key) {
+  if (!key) return;
+  openKivuPanel({ force: true });
+  selectedKivuTerritoryKey = '';
+  selectedKivuRuralKey = selectedKivuRuralKey === key ? '' : key;
+  syncKivuPanelSelectionUi(true);
+  syncBoundaryZoomStyles();
+
+  if (selectedKivuRuralKey && gmap && window.google?.maps) {
+    const item = gmKivuRuralOverlays.find(x => x.key === key);
+    if (item?.paths?.length) {
+      const b = new google.maps.LatLngBounds();
+      item.paths.forEach(ring => ring.forEach(pt => b.extend(pt)));
+      const sidePanelOpen = !!(
+        document.getElementById('distPanel')?.classList.contains('open') ||
+        document.getElementById('sectPanel')?.classList.contains('open')
+      );
+      gmap.fitBounds(b, {
+        top: 48,
+        bottom: 52,
+        left: 256,
+        right: sidePanelOpen ? 236 : 48,
+      });
+      syncGmZoomControl();
+    }
+  }
+}
+
+export function hoverGmKivuRural(key, entering) {
+  hoveredKivuRuralKey = entering ? (key || '') : '';
+  syncKivuPanelSelectionUi(false);
+  syncBoundaryZoomStyles();
+}
+
+export function focusGmKivuTerritory(tKey) {
+  if (!tKey) return;
+  openKivuPanel({ force: true });
+  selectedKivuRuralKey = '';
+  selectedKivuTerritoryKey = selectedKivuTerritoryKey === tKey ? '' : tKey;
+  syncKivuPanelSelectionUi(false);
+  syncBoundaryZoomStyles();
+
+  if (selectedKivuTerritoryKey && gmap && window.google?.maps) {
+    const item = gmKivuTerritoryOverlays.find(x => x.key === tKey);
+    if (item?.paths?.length) {
+      const b = new google.maps.LatLngBounds();
+      item.paths.forEach(ring => ring.forEach(pt => b.extend(pt)));
+      const sidePanelOpen = !!(
+        document.getElementById('distPanel')?.classList.contains('open') ||
+        document.getElementById('sectPanel')?.classList.contains('open')
+      );
+      gmap.fitBounds(b, {
+        top: 44,
+        bottom: 48,
+        left: 252,
+        right: sidePanelOpen ? 232 : 44,
+      });
+      syncGmZoomControl();
+    }
+  }
+}
+
+export function hoverGmKivuTerritory(tKey, entering) {
+  hoveredKivuTerritoryKey = entering ? (tKey || '') : '';
+  syncBoundaryZoomStyles();
+}
+
+window.openKivuPanel = openKivuPanel;
+window.closeKivuPanel = (opts) => closeKivuPanel({ manual: true, ...opts });
+window.clearKivuSelection = clearKivuSelection;
+window.filterKivuPanel = (f) => buildKivuPanelTable(f);
+window.focusKivuRural = focusGmKivuRural;
+window.hoverKivuRural = hoverGmKivuRural;
+window.focusKivuTerritory = focusGmKivuTerritory;
+window.hoverKivuTerritory = hoverGmKivuTerritory;
 
 export function clearGmDistrictHighlight() {
   applyDistrictHighlightToGoogleMap('');
 }
 
+function hideGmTooltip() {
+  const ttip = document.getElementById('ttip');
+  if (!ttip) return;
+  ttip.classList.remove('vis');
+  ttip.style.opacity = '';
+}
+
+function showGmTooltip(domEvent, html) {
+  const ttip = document.getElementById('ttip');
+  const wrap = document.getElementById('mapWrap');
+  if (!ttip || !wrap || !domEvent) return;
+  const rect = wrap.getBoundingClientRect();
+  ttip.innerHTML = html;
+  ttip.style.left = `${domEvent.clientX - rect.left}px`;
+  ttip.style.top = `${domEvent.clientY - rect.top}px`;
+  ttip.style.opacity = '1';
+  ttip.classList.add('vis');
+}
+
 function setBoundaryOverlaysVisible(visible) {
   const targetMap = visible ? gmap : null;
-  const zoom = gmap?.getZoom() || GM_MIN_ZOOM;
-  [gmKivuOverlays, gmCountryOverlays, gmProvinceOverlays, gmDistrictOverlays, gmSectorOverlays].forEach(list => {
+  [
+    gmKivuHitOverlays,
+    gmKivuOverlays,
+    gmKivuTerritoryOverlays,
+    gmKivuRuralOverlays,
+    gmCountryOverlays,
+    gmProvinceOverlays,
+    gmDistrictOverlays,
+    gmSectorOverlays,
+  ].forEach(list => {
     list.forEach(item => item.polygon?.setMap(targetMap));
   });
-  const showKivuLabels = visible && zoom < 13;
-  gmKivuLabels.forEach(m => m.setMap(showKivuLabels ? gmap : null));
+  if (!visible) {
+    [gmKivuLabels, gmKivuTerritoryLabels, gmKivuRuralLabels].forEach(list => {
+      list.forEach(m => m.setMap(null));
+    });
+    hideGmTooltip();
+  } else {
+    syncBoundaryZoomStyles();
+  }
 }
 
 function syncBoundaryZoomStyles() {
@@ -521,14 +835,58 @@ function syncBoundaryZoomStyles() {
   const panoramaVisible = !!streetPanorama?.getVisible();
   const mapVisible = !panoramaVisible && document.getElementById('gMapContainer')?.style.display === 'block';
 
-  // Keep Kivu region labels screen-fixed and hide them when zoomed deep into sectors
-  const showKivuLabels = mapVisible && zoom < 13;
+  // 1. Zoom-adaptive screen-fixed Kivu labels (bigger area names hide when zooming into territories/sectors/chiefdoms)
+  const showKivuProvLabels = mapVisible && zoom <= 9;
   gmKivuLabels.forEach(m => {
-    const wantMap = showKivuLabels ? gmap : null;
+    const wantMap = showKivuProvLabels ? gmap : null;
     if (m.getMap() !== wantMap) m.setMap(wantMap);
   });
 
-  // Adaptive sector boundary crispness across country -> district -> sector zoom
+  const showKivuTerrLabels = mapVisible && zoom >= 9 && zoom <= 10;
+  gmKivuTerritoryLabels.forEach(m => {
+    const wantMap = showKivuTerrLabels ? gmap : null;
+    if (m.getMap() !== wantMap) m.setMap(wantMap);
+  });
+
+  const showKivuRuralLabels = mapVisible && zoom >= 10;
+  gmKivuRuralLabels.forEach(m => {
+    const wantMap = showKivuRuralLabels ? gmap : null;
+    if (m.getMap() !== wantMap) m.setMap(wantMap);
+  });
+
+  // 2. Blue Kivu Territory & 40 Rural Administrative (12 Sectors + 28 Chiefdoms) stroke weights
+  const kivuTerWeight = zoom >= 10 ? 2.35 : 1.9;
+  gmKivuTerritoryOverlays.forEach(item => {
+    const isSelT = selectedKivuTerritoryKey === item.key;
+    const isHovT = hoveredKivuTerritoryKey === item.key;
+    item.polygon?.setOptions({
+      strokeColor: (isSelT || isHovT) ? '#93c5fd' : '#0077ff',
+      strokeOpacity: (isSelT || isHovT) ? 1.0 : 0.94,
+      strokeWeight: isSelT ? 3.0 : (isHovT ? 2.7 : kivuTerWeight),
+      fillColor: '#2563eb',
+      fillOpacity: isSelT ? 0.12 : (isHovT ? 0.08 : 0),
+      zIndex: (isSelT || isHovT) ? 4 : 2,
+    });
+  });
+
+  const kivuRuralWeight = zoom >= 11 ? 1.55 : zoom >= 10 ? 1.3 : 1.05;
+  const kivuRuralOpacity = zoom >= 10 ? 0.92 : 0.80;
+  gmKivuRuralOverlays.forEach(item => {
+    const isSel = selectedKivuRuralKey === item.key;
+    const isHov = hoveredKivuRuralKey === item.key;
+    const active = isSel || isHov;
+    const isSecteur = item.kind === 'Secteur';
+    item.polygon?.setOptions({
+      strokeColor: active ? '#93c5fd' : (isSecteur ? '#2979ff' : '#3b82f6'),
+      strokeOpacity: active ? 1.0 : kivuRuralOpacity,
+      strokeWeight: isSel ? 2.7 : (isHov ? 2.35 : kivuRuralWeight),
+      fillColor: active ? '#3b82f6' : (isSecteur ? '#1d4ed8' : '#2563eb'),
+      fillOpacity: isSel ? 0.24 : (isHov ? 0.18 : (isSecteur ? 0.08 : 0.05)),
+      zIndex: active ? 4 : 1,
+    });
+  });
+
+  // 3. Adaptive Rwanda sector boundary crispness across country -> district -> sector zoom
   const sectWeight = zoom >= 12 ? 1.15 : zoom >= 10 ? 0.85 : 0.65;
   const sectOpacity = zoom >= 12 ? 0.82 : zoom >= 10 ? 0.54 : 0.35;
   const sectClickable = zoom >= 12;
@@ -540,7 +898,7 @@ function syncBoundaryZoomStyles() {
     });
   });
 
-  // Slightly crisper district stroke when zoomed in
+  // 4. Slightly crisper Rwanda district stroke when zoomed in
   const distWeight = zoom >= 11 ? 1.65 : 1.25;
   const targetLower = selectedDistrictName.toLowerCase().trim();
   gmDistrictOverlays.forEach(item => {
@@ -553,31 +911,163 @@ function syncBoundaryZoomStyles() {
 
 function initKivuOverlays() {
   if (!gmap || gmKivuOverlays.length) return;
-  const features = kivuProvincesJson?.features || [];
-  features.forEach(feature => {
-    const paths = geometryToGmPaths(feature.geometry);
-    if (!paths.length) return;
-    const name = feature.properties?.shapeName || '';
-    const polygon = new google.maps.Polygon({
-      paths,
-      strokeColor: '#38bdf8',
-      strokeOpacity: 0.82,
-      strokeWeight: 1.9,
-      fillColor: '#38bdf8',
-      fillOpacity: 0.03,
-      clickable: false,
-      map: gmap,
-      zIndex: 1,
-    });
-    gmKivuOverlays.push({ name, polygon });
-  });
 
-  // Screen-fixed labels (never scale up when zooming) placed in the Kivu corridor next to Rwanda
   const transparentIcon = {
     url: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
     scaledSize: new google.maps.Size(1, 1),
     anchor: new google.maps.Point(0, 0),
   };
+
+  // A. All 40 Rural Administrative Subdivisions in Blue: 12 Sectors (Secteurs) + 28 Chiefdoms (Chefferies)
+  const ruralFeatures = kivuRuralAdminJson?.features || [];
+  ruralFeatures.forEach(feature => {
+    const paths = geometryToGmPaths(feature.geometry);
+    if (!paths.length) return;
+    const { name = '', kind = 'Chefferie', territory = '', province = '', center } = feature.properties || {};
+    const isSecteur = kind === 'Secteur';
+    const key = `${province}:${territory}:${name}`;
+
+    const polygon = new google.maps.Polygon({
+      paths,
+      strokeColor: isSecteur ? '#2979ff' : '#3b82f6',
+      strokeOpacity: 0.82,
+      strokeWeight: 1.1,
+      fillColor: isSecteur ? '#1d4ed8' : '#2563eb',
+      fillOpacity: isSecteur ? 0.08 : 0.05,
+      clickable: true,
+      map: gmap,
+      zIndex: 1,
+    });
+
+    const titlePrefix = isSecteur ? 'SECTEUR' : 'CHEFFERIE';
+    const tipHtml =
+      `<div style="padding:2px 4px;line-height:1.45">` +
+      `<div style="color:#60a5fa;font-weight:700;font-size:10px;letter-spacing:0.8px">${titlePrefix} : ${name.toUpperCase()}</div>` +
+      `<div style="color:#93c5fd;font-size:8.5px">Territoire de ${territory} // ${province}</div>` +
+      `</div>`;
+
+    polygon.addListener('mouseover', e => {
+      openKivuPanel();
+      hoveredKivuRuralKey = key;
+      syncKivuPanelSelectionUi(false);
+      syncBoundaryZoomStyles();
+      showGmTooltip(e?.domEvent, tipHtml);
+    });
+
+    polygon.addListener('mousemove', e => {
+      openKivuPanel();
+      showGmTooltip(e?.domEvent, tipHtml);
+    });
+
+    polygon.addListener('mouseout', () => {
+      hideGmTooltip();
+      if (hoveredKivuRuralKey === key) {
+        hoveredKivuRuralKey = '';
+        syncKivuPanelSelectionUi(false);
+        syncBoundaryZoomStyles();
+      }
+    });
+
+    polygon.addListener('click', () => {
+      focusGmKivuRural(key);
+    });
+
+    gmKivuRuralOverlays.push({ key, name, kind, territory, province, paths, polygon });
+
+    if (Array.isArray(center) && center.length === 2) {
+      const prefix = isSecteur ? 'S.' : 'C.';
+      const lbl = new google.maps.Marker({
+        position: { lat: center[1], lng: center[0] },
+        map: null, // shown at zoom >= 10 by syncBoundaryZoomStyles()
+        icon: transparentIcon,
+        clickable: false,
+        optimized: false,
+        zIndex: 2,
+        label: {
+          text: `${prefix} ${name}`,
+          color: isSecteur ? '#93c5fd' : '#bfdbfe',
+          fontFamily: 'Consolas, SF Mono, Menlo, monospace',
+          fontSize: '9px',
+          fontWeight: '600',
+        },
+      });
+      gmKivuRuralLabels.push(lbl);
+    }
+  });
+
+  // B. All 14 Rural Territory Limits (Territoires) in Bold Blue
+  const territoryFeatures = kivuRuralAdminJson?.territories || [];
+  territoryFeatures.forEach(feature => {
+    const paths = geometryToGmPaths(feature.geometry);
+    if (!paths.length) return;
+    const { name = '', province = '', center } = feature.properties || {};
+    const polygon = new google.maps.Polygon({
+      paths,
+      strokeColor: '#0077ff',
+      strokeOpacity: 0.94,
+      strokeWeight: 1.95,
+      fillOpacity: 0,
+      clickable: false,
+      map: gmap,
+      zIndex: 2,
+    });
+    const tKey = `${province}:${name}`;
+    gmKivuTerritoryOverlays.push({ key: tKey, name, province, paths, polygon });
+
+    if (Array.isArray(center) && center.length === 2) {
+      const tLbl = new google.maps.Marker({
+        position: { lat: center[1], lng: center[0] },
+        map: null, // shown at intermediate zoom (9-10)
+        icon: transparentIcon,
+        clickable: false,
+        optimized: false,
+        zIndex: 3,
+        label: {
+          text: name.toUpperCase(),
+          color: '#60a5fa',
+          fontFamily: 'Consolas, SF Mono, Menlo, monospace',
+          fontSize: '10px',
+          fontWeight: '700',
+        },
+      });
+      gmKivuTerritoryLabels.push(tLbl);
+    }
+  });
+
+  // C. Nord-Kivu & Sud-Kivu Provincial Outer Limits in Bright Blue (+ base zIndex 0 hover/click trigger)
+  const features = kivuProvincesJson?.features || [];
+  features.forEach(feature => {
+    const paths = geometryToGmPaths(feature.geometry);
+    if (!paths.length) return;
+    const name = feature.properties?.shapeName || '';
+
+    // Base transparent hit polygon (zIndex 0) so hovering/clicking cities like Goma or Bukavu also opens Kivu menu
+    const hitPoly = new google.maps.Polygon({
+      paths,
+      strokeOpacity: 0,
+      fillOpacity: 0,
+      clickable: true,
+      map: gmap,
+      zIndex: 0,
+    });
+    hitPoly.addListener('mouseover', () => openKivuPanel());
+    hitPoly.addListener('click', () => openKivuPanel({ force: true }));
+    gmKivuHitOverlays.push({ name, polygon: hitPoly });
+
+    const polygon = new google.maps.Polygon({
+      paths,
+      strokeColor: '#38bdf8',
+      strokeOpacity: 0.92,
+      strokeWeight: 2.5,
+      fillOpacity: 0,
+      clickable: false,
+      map: gmap,
+      zIndex: 3,
+    });
+    gmKivuOverlays.push({ name, polygon });
+  });
+
+  // Screen-fixed Kivu province labels (shown at overview zoom <= 9)
   [
     { text: 'NORD-KIVU', lat: -1.15, lng: 28.70 },
     { text: 'SUD-KIVU', lat: -2.52, lng: 28.48 },
@@ -588,7 +1078,7 @@ function initKivuOverlays() {
       icon: transparentIcon,
       clickable: false,
       optimized: false,
-      zIndex: 1,
+      zIndex: 3,
       label: {
         text: cfg.text,
         color: '#7dd3fc',
@@ -599,6 +1089,8 @@ function initKivuOverlays() {
     });
     gmKivuLabels.push(lblMarker);
   });
+
+  syncBoundaryZoomStyles();
 }
 
 async function initCountryOverlay() {
@@ -1166,6 +1658,7 @@ export function showGoogleMap() {
 
 export function hideGoogleMap() {
   clearGmSectorHighlight();
+  closeKivuPanel({ manual: false });
   const container = document.getElementById('gMapContainer');
   if (container) container.style.display = 'none';
   const wrap = document.getElementById('mapWrap');

@@ -28,7 +28,7 @@ import { setMode, currentMode } from './filters.js';
 import {
   initGoogleMap, showGoogleMap, hideGoogleMap, showGoogleMapError,
   updateGmMarkers, searchGmPlace, focusGmDistrict, focusGmSector, clearGmSectorHighlight,
-  clearGmDistrictHighlight, highlightGmProvince, resetGmView,
+  clearGmDistrictHighlight, highlightGmProvince, resetGmView, buildKivuPanelTable, closeKivuPanel,
   toggleGmStreetView, isGmReady, setGmZoom, zoomGmIn, zoomGmOut, getGmState, applyGmState
 } from './googlemap.js';
 import { hideHistLayer, toggleHistLayer, histVisible } from './hist.js';
@@ -654,6 +654,7 @@ async function init() {
   buildProvinceBars();
   buildTimeline();
   buildDistrictTable();
+  buildKivuPanelTable();
   buildSectorTable();
   buildHistFamilyTable();
   initDistricts(); // async, loads ADM2 polygons in background
@@ -1218,6 +1219,18 @@ window.closeAI = (opts = {}) => {
 };
 
 window.togglePanel = (opts = {}) => {
+  // If Kivu mode is currently hiding Situation Overview, exit Kivu mode first so Situation Overview can open cleanly
+  if (document.body.classList.contains('kivu-mode')) {
+    closeKivuPanel({ manual: true, clearSelection: false });
+    const panel = document.getElementById('sPan');
+    panel?.classList.remove('panel-closed');
+    if (window.innerWidth < 768) {
+      panel?.classList.add('mob-open');
+      document.getElementById('mobBackdrop')?.classList.add('vis');
+    }
+    if (!opts.silent) broadcastChange('situationPanel', true);
+    return;
+  }
   const mobile = window.innerWidth < 768;
   let isOpen;
   if (mobile) {

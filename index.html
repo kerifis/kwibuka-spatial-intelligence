@@ -166,6 +166,23 @@
     </div>
     <div class="tt" id="ttip"></div>
 
+    <!-- North & South Kivu Rural Admin Panel (LEFT side, mirrors Rwanda 30 Districts) -->
+    <div class="kivu-panel" id="kivuPanel">
+      <div class="kivu-panel-hdr">
+        <span class="kivu-panel-title">KIVU // 12 SECTORS · 28 CHIEFDOMS</span>
+        <button class="kivu-panel-close" onclick="window.closeKivuPanel()" title="Close Kivu panel">✕</button>
+      </div>
+      <div class="kivu-panel-reset">
+        <button class="kivu-reset-btn" onclick="window.clearKivuSelection()">✕ CLEAR SELECTION</button>
+      </div>
+      <div class="kivu-filter-bar">
+        <button class="kivu-filter-btn active" data-kivu-filter="all" onclick="window.filterKivuPanel('all')">ALL 40</button>
+        <button class="kivu-filter-btn" data-kivu-filter="Secteur" onclick="window.filterKivuPanel('Secteur')">SECTORS 12</button>
+        <button class="kivu-filter-btn" data-kivu-filter="Chefferie" onclick="window.filterKivuPanel('Chefferie')">CHIEFDOMS 28</button>
+      </div>
+      <div class="kivu-panel-body" id="kivuPanelBody"></div>
+    </div>
+
     <!-- District index panel -->
     <div class="dist-panel open" id="distPanel">
       <div class="dist-panel-hdr">
