@@ -34,18 +34,16 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq lftp
           export LFTP_PASSWORD
-          TARGET_DIR="."
-          if lftp --env-password -u "$FTP_USER" "$FTP_HOST" -e "set cmd:fail-exit yes; set ftp:ssl-allow yes; set ssl:verify-certificate no; set ftp:passive-mode yes; set net:max-retries 2; cd public_html; bye" >/dev/null 2>&1; then
-            TARGET_DIR="public_html"
-          fi
-          echo "Uploading ./dist/ to $FTP_HOST:$TARGET_DIR ..."
-          lftp --env-password -u "$FTP_USER" "$FTP_HOST" << EOF
+          echo "Uploading ./dist/ to $FTP_HOST:/ ..."
+          lftp --env-password -u "$FTP_USER" "$FTP_HOST" << 'EOF'
           set cmd:fail-exit yes
           set ftp:ssl-allow yes
           set ssl:verify-certificate no
           set ftp:passive-mode yes
           set net:timeout 25
           set net:max-retries 3
-          mirror --reverse --verbose --ignore-time --parallel=4 --exclude-glob *.map ./dist/ "$TARGET_DIR"
+          mirror --reverse --verbose --ignore-time --parallel=4 --exclude-glob *.map ./dist/ ./
+          set cmd:fail-exit no
+          rm -r public_html
           bye
           EOF
