@@ -3,6 +3,7 @@ name: Build & Deploy to Hostinger
 on:
   push:
     branches: [master]
+  workflow_dispatch:
 
 jobs:
   deploy:
@@ -18,15 +19,33 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run build
+      - name: Build production bundle
+        run: npm run build
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
       - name: FTP Deploy to Hostinger
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: arktech.live
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftps
-          local-dir: ./dist/
-          server-dir: /
-          dangerous-clean-slate: false
+        env:
+          FTP_HOST: 92.112.189.200
+          FTP_USER: ${{ secrets.FTP_USERNAME }}
+          LFTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+          export LFTP_PASSWORD
+          TARGET_DIR="."
+          if lftp -u "$FTP_USER" "$FTP_HOST" -e "set cmd:fail-exit yes; set ftp:ssl-allow yes; set ssl:verify-certificate no; set ftp:passive-mode yes; set net:max-retries 2; cd public_html; bye" >/dev/null 2>&1; then
+            TARGET_DIR="public_html"
+          fi
+          echo "Uploading ./dist/ to $FTP_HOST:$TARGET_DIR ..."
+          lftp -u "$FTP_USER" "$FTP_HOST" << EOF
+          set cmd:fail-exit yes
+          set ftp:ssl-allow yes
+          set ssl:verify-certificate no
+          set ftp:passive-mode yes
+          set net:timeout 25
+          set net:max-retries 3
+          mirror --reverse --verbose --ignore-time --parallel=4 --exclude-glob *.map ./dist/ "$TARGET_DIR"
+          bye
+          EOF
