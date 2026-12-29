@@ -165,6 +165,21 @@ body {
   display: none
 }
 
+/* Google Maps 3D Kigali WebGL container — layered above 2D gmap when 3D KIGALI is toggled on */
+#gMap3dContainer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: none;
+  background: #04080e;
+}
+
+#gMap3dContainer gmp-map-3d {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
 /* ── CRT HUD: bottom-left Visit Kigali + Street View panel ─────────── */
 .gm-crt-hud {
   position: absolute;
@@ -302,39 +317,443 @@ body {
 }
 
 .gm-street-shell {
-  width: 100%
+  width: 100%;
+  gap: 5px;
 }
 
-.gm-street-btn {
-  min-width: 132px;
-  padding: 7px 10px;
-  border: 1px solid rgba(255, 184, 0, 0.45);
-  background: rgba(8, 10, 12, 0.82);
-  color: var(--amb);
+.gm-street-btn-row {
+  display: flex;
+  gap: 5px;
+  width: 100%;
+}
+
+.gm-street-btn,
+.gm-street-cov-btn {
+  padding: 7px 9px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(6, 14, 24, 0.9);
+  color: #7dd3fc;
   font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 1.8px;
+  font-size: 8.8px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
   text-transform: uppercase;
   border-radius: 2px;
   cursor: pointer;
   pointer-events: auto;
-  transition: all .15s ease
+  transition: all .15s ease;
 }
 
-.gm-street-btn:hover:not(:disabled) {
-  background: rgba(255, 184, 0, 0.08);
-  border-color: var(--amb)
+.gm-street-btn {
+  flex: 1;
+}
+
+.gm-street-btn:hover:not(:disabled),
+.gm-street-cov-btn:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.24);
+  border-color: #38bdf8;
+  color: #fff;
 }
 
 .gm-street-btn:disabled {
   cursor: default;
-  color: rgba(255, 184, 0, 0.38);
-  border-color: rgba(255, 184, 0, 0.2)
+  color: rgba(125, 211, 252, 0.4);
+  border-color: rgba(56, 189, 248, 0.2);
 }
 
-.gm-street-btn.active {
-  background: rgba(255, 184, 0, 0.12);
-  box-shadow: 0 0 14px rgba(255, 184, 0, 0.18)
+.gm-street-btn.active,
+.gm-street-cov-btn.active {
+  background: rgba(37, 99, 235, 0.34);
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
+}
+
+.gm-street-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  width: 100%;
+}
+
+.gm-street-preset {
+  flex: 1 1 auto;
+  padding: 4px 4px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: rgba(4, 8, 14, 0.9);
+  color: var(--tx1);
+  font-family: var(--mono);
+  font-size: 6.8px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.gm-street-preset:hover {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+
+.gm-street-preset.active {
+  background: rgba(37, 99, 235, 0.3);
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+
+/* ── 3D Kigali Toggle & Camera Presets inside CRT HUD ── */
+.gm-3d-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  width: 100%;
+  pointer-events: auto;
+}
+
+.gm-3d-btn-row {
+  display: flex;
+  gap: 5px;
+  width: 100%;
+}
+
+.gm-3d-btn,
+.gm-3d-orbit-btn {
+  padding: 7px 10px;
+  border: 1px solid rgba(0, 255, 136, 0.5);
+  background: rgba(6, 14, 12, 0.88);
+  color: var(--grn);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.gm-3d-btn {
+  flex: 1;
+}
+
+.gm-3d-btn:hover:not(:disabled),
+.gm-3d-orbit-btn:hover:not(:disabled) {
+  background: rgba(0, 255, 136, 0.12);
+  border-color: var(--grn);
+}
+
+.gm-3d-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.gm-3d-btn.active {
+  background: rgba(0, 255, 136, 0.18);
+  border-color: #00ff88;
+  color: #ffffff;
+  box-shadow: 0 0 16px rgba(0, 255, 136, 0.25);
+}
+
+.gm-3d-orbit-btn.active {
+  background: rgba(255, 184, 0, 0.2);
+  border-color: var(--amb);
+  color: var(--amb);
+}
+
+.gm-3d-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  width: 100%;
+}
+
+.gm-3d-preset {
+  flex: 1 1 auto;
+  padding: 5px 4px;
+  border: 1px solid rgba(255, 184, 0, 0.3);
+  background: rgba(4, 8, 14, 0.9);
+  color: var(--tx1);
+  font-family: var(--mono);
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.gm-3d-preset:hover {
+  border-color: var(--amb);
+  color: #fff;
+}
+
+.gm-3d-preset.active {
+  background: rgba(255, 51, 102, 0.2);
+  border-color: #ff3366;
+  color: #ffd1dc;
+}
+
+.gm-3d-note {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid rgba(0, 255, 136, 0.22);
+  background: rgba(4, 8, 14, 0.88);
+  color: rgba(167, 243, 208, 0.88);
+  font-size: 7.8px;
+  letter-spacing: 0.7px;
+  line-height: 1.45;
+}
+
+/* Floating rooftop labels for Kigali 3D skyscrapers */
+.kigali-3d-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+
+.kigali-3d-lbl {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  background: rgba(4, 10, 20, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 8px;
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+  transition: border-color 0.15s;
+}
+
+.kigali-3d-lbl:hover {
+  border-color: #fde047;
+  z-index: 10;
+}
+
+.kigali-3d-lbl .k3d-name {
+  color: #e0f2fe;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.kigali-3d-lbl .k3d-h {
+  color: #fde047;
+  font-size: 7.5px;
+  font-weight: 700;
+}
+
+.kigali-3d-lbl .k3d-sv-btn {
+  margin-left: 2px;
+  padding: 1px 4px;
+  background: rgba(37, 99, 235, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 2px;
+  color: #e0f2fe;
+  font-size: 8.5px;
+  line-height: 1.1;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.kigali-3d-lbl .k3d-sv-btn:hover {
+  background: #2563eb;
+  border-color: #fff;
+  transform: scale(1.1);
+}
+
+/* ── Google Map Tiles API (Photorealistic 3D Tiles) Status & Hot-Swap Banner ── */
+.k3d-tiles-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  max-width: min(560px, calc(100% - 480px));
+  min-width: 320px;
+  padding: 7px 11px;
+  background: rgba(4, 9, 16, 0.93);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  border-radius: 3px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  font-family: var(--mono);
+  pointer-events: auto;
+}
+
+@media (max-width: 1100px) {
+  .k3d-tiles-banner {
+    max-width: calc(100% - 24px);
+    min-width: 260px;
+  }
+}
+
+.k3d-tiles-banner.ok {
+  border-color: rgba(0, 255, 136, 0.5);
+}
+
+.k3d-tiles-banner.warn {
+  border-color: rgba(255, 184, 0, 0.52);
+}
+
+.k3d-tb-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.k3d-tb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.k3d-tb-dot.ok {
+  background: #00ff88;
+  box-shadow: 0 0 8px #00ff88;
+}
+
+.k3d-tb-dot.warn {
+  background: #ffb800;
+  box-shadow: 0 0 8px rgba(255, 184, 0, 0.85);
+}
+
+.k3d-tb-title {
+  flex: 1;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  color: #e2e8f0;
+  text-transform: uppercase;
+}
+
+.k3d-tiles-banner.ok .k3d-tb-title {
+  color: #00ff88;
+}
+
+.k3d-tiles-banner.warn .k3d-tb-title {
+  color: #ffd166;
+}
+
+.k3d-tb-close {
+  background: transparent;
+  border: none;
+  color: var(--tx2);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 0 3px;
+  line-height: 1;
+}
+
+.k3d-tb-close:hover {
+  color: #fff;
+}
+
+.k3d-tb-sub {
+  margin-top: 5px;
+  font-size: 8px;
+  line-height: 1.48;
+  color: #cbd5e1;
+}
+
+.k3d-tb-sub code {
+  color: #7dd3fc;
+  background: rgba(15, 23, 42, 0.75);
+  padding: 1px 4px;
+  border-radius: 2px;
+}
+
+.k3d-tb-sub a {
+  color: #00ff88;
+  text-decoration: underline;
+  font-weight: 700;
+}
+
+.k3d-tb-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.k3d-tb-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 5px 7px;
+  background: rgba(2, 6, 12, 0.9);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+  border-radius: 2px;
+  color: #f8fafc;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  outline: none;
+}
+
+.k3d-tb-input:focus {
+  border-color: #00ff88;
+}
+
+.k3d-tb-btn,
+.k3d-tb-toggle {
+  padding: 4px 8px;
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 7.8px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.k3d-tb-btn.connect,
+.k3d-tb-toggle {
+  background: rgba(0, 255, 136, 0.14);
+  border: 1px solid rgba(0, 255, 136, 0.55);
+  color: #00ff88;
+}
+
+.k3d-tb-btn.connect:hover,
+.k3d-tb-toggle:hover {
+  background: rgba(0, 255, 136, 0.28);
+  color: #fff;
+}
+
+.k3d-tb-btn.retry {
+  background: rgba(255, 184, 0, 0.14);
+  border: 1px solid rgba(255, 184, 0, 0.5);
+  color: #ffd166;
+}
+
+.k3d-tb-btn.retry:hover {
+  background: rgba(255, 184, 0, 0.26);
+  color: #fff;
+}
+
+.k3d-google-attrib {
+  position: absolute;
+  right: 54px;
+  bottom: 8px;
+  z-index: 12;
+  padding: 2px 7px;
+  background: rgba(4, 8, 14, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 2px;
+  color: rgba(226, 232, 240, 0.82);
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 0.5px;
+  pointer-events: none;
 }
 
 /* HIST mode keeps the interactive boundaries and removes operational noise. */
@@ -512,12 +931,216 @@ body.mass-grave-off .dist-heat-wrapper {
 .map-wrap.street-view-active .counter-label,
 .map-wrap.street-view-active .rate-bar,
 .map-wrap.street-view-active .legend,
-.map-wrap.street-view-active .zoom-ctl {
-  display: none
+.map-wrap.street-view-active .zoom-ctl,
+.map-wrap.street-view-active .gm-crt-hud,
+.map-wrap.street-view-active .dist-panel,
+.map-wrap.street-view-active .sect-panel,
+.map-wrap.street-view-active .kivu-panel,
+.map-wrap.street-view-active .sect-info-popup {
+  display: none !important;
 }
 
-.map-wrap.street-view-active .gm-street-shell {
-  top: 12px
+body:has(.map-wrap.street-view-active) #sPan {
+  transform: translateX(-100%) !important;
+  pointer-events: none !important;
+}
+
+/* ── True-Color HD Google Street View 360° Embed, Top-Right Bar & Clean Tile Mini-Map ── */
+.gm-sv-iframe-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 52;
+  background: #0b1220;
+  filter: none !important;
+}
+
+.gm-sv-iframe-wrap iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  filter: none !important;
+}
+
+.gm-sv-exit-bar {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+  background: rgba(10, 15, 24, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
+  font-family: var(--mono);
+  pointer-events: auto;
+}
+
+.gm-sv-badge {
+  color: #38bdf8;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+}
+
+.gm-sv-loc {
+  color: #f1f5f9;
+  font-size: 9.5px;
+  font-weight: 600;
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gm-sv-hop-row {
+  display: flex;
+  gap: 3px;
+}
+
+.gm-sv-hop-btn {
+  padding: 4px 6px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  border-radius: 3px;
+  color: #cbd5e1;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.gm-sv-hop-btn:hover,
+.gm-sv-hop-btn.active {
+  background: rgba(37, 99, 235, 0.35);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.gm-sv-exit-btn {
+  padding: 5px 10px;
+  background: rgba(239, 68, 68, 0.22);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  border-radius: 4px;
+  color: #fecaca;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.gm-sv-exit-btn:hover {
+  background: #ef4444;
+  border-color: #fff;
+  color: #fff;
+}
+
+.gm-sv-minimap-wrap {
+  position: absolute;
+  left: 16px;
+  bottom: 24px;
+  width: 220px;
+  height: 180px;
+  z-index: 58;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.72);
+  background: #e8ecef;
+  transition: width 0.18s ease, height 0.18s ease;
+  pointer-events: auto;
+}
+
+.gm-sv-minimap-wrap.expanded {
+  width: 340px;
+  height: 264px;
+}
+
+.gm-sv-minimap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.gm-sv-mm-tiles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.gm-sv-mm-tile {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  display: block;
+  pointer-events: none;
+}
+
+.gm-sv-mm-pin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+
+.gm-sv-mm-controls {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 4;
+}
+
+.gm-sv-mm-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.22);
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gm-sv-mm-btn:hover {
+  background: #ffffff;
+}
+
+.gm-sv-mm-hint {
+  position: absolute;
+  left: 6px;
+  bottom: 5px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #e2e8f0;
+  font-family: var(--mono);
+  font-size: 7px;
+  letter-spacing: 0.4px;
+  pointer-events: none;
+  z-index: 4;
 }
 
 @keyframes flk {
@@ -4804,8 +5427,9 @@ body.hide-cursor {
   cursor: none !important;
 }
 
-/* ── North & South Kivu Left Index Panel (mirrors Rwanda 30 Districts in Blue) ── */
-body.kivu-mode #sPan {
+/* ── North & South Kivu Left Index Panel & 3D Kigali Mode auto-hide Situation Overview ── */
+body.kivu-mode #sPan,
+body.kigali-3d-mode #sPan {
   transform: translateX(-100%) !important;
   pointer-events: none !important;
 }
@@ -5076,6 +5700,172 @@ body.kivu-mode #sPan {
 @media (max-width: 600px) {
   .kivu-panel { width: 190px; }
   .map-wrap.kivu-open .gm-crt-hud { left: 200px; }
+}
+
+/* ── Mobile & Small Screen (<= 900px): Hide search card, menus & sector popup to maximize map space ── */
+.mob-hud-toggle-btn {
+  position: absolute;
+  left: 10px;
+  bottom: 12px;
+  z-index: 46;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 184, 0, 0.55);
+  background: rgba(4, 8, 14, 0.9);
+  color: var(--amb);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  transition: all 0.15s ease;
+}
+
+.mob-hud-toggle-btn:hover,
+.mob-hud-toggle-btn.active {
+  background: rgba(255, 184, 0, 0.18);
+  border-color: var(--amb);
+  color: #ffffff;
+}
+
+@media (min-width: 901px) {
+  .mob-hud-toggle-btn {
+    display: none !important;
+  }
+}
+
+@media (max-width: 900px) {
+  /* Hide hamburger menu button & Situation Overview drawer on small screens */
+  .mobile-toggle,
+  #sPan {
+    display: none !important;
+  }
+
+  /* Slim single-row top header to give the map maximum vertical space */
+  .hdr {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 3px;
+    padding: 4px 6px;
+    scrollbar-width: none;
+  }
+  .hdr::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hdr-title,
+  .hdr-day,
+  .hdr-phase,
+  .hdr-spacer,
+  .hdr-toggles,
+  #castBtn,
+  .vol-slider {
+    display: none !important;
+  }
+
+  /* Keep a compact mic-only Google AI Voice toggle in the slim mobile header */
+  #kwibuka-voice-control {
+    padding: 0 2px;
+    border: none;
+    background: transparent;
+    gap: 0;
+    margin-left: 2px;
+  }
+  #kwibuka-voice-control .kv-heading,
+  #kwibuka-voice-control .kv-visualizer,
+  #kwibuka-voice-control .kv-readout,
+  #kwibuka-voice-control .kv-mic-label {
+    display: none !important;
+  }
+  #kwibuka-voice-control #kv-button {
+    padding: 3px 6px;
+    min-width: auto;
+  }
+
+  .hdr-date {
+    font-size: 11px;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+    margin-left: auto;
+    padding-left: 4px;
+  }
+
+  .fgrp {
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
+  .fbtn {
+    padding: 3px 5px;
+    font-size: 7.5px;
+    letter-spacing: 0.4px;
+    white-space: nowrap;
+  }
+
+  /* Hide the large floating Sector Info Card on small screens so it never blocks the map */
+  .sect-info-popup {
+    display: none !important;
+  }
+
+  /* Hide the Visit Kigali Search Card by default on small screens; show only when user taps 🔍 */
+  .gm-crt-hud {
+    display: none !important;
+    bottom: 54px;
+    left: 10px;
+    width: min(260px, calc(100vw - 20px));
+  }
+
+  .gm-crt-hud.mob-hud-open {
+    display: flex !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
+  /* Keep side panels slim when explicitly toggled via DIST / SECT, and prevent zoom overlap */
+  .dist-panel,
+  .sect-panel,
+  .kivu-panel {
+    width: min(210px, 72vw);
+    z-index: 48;
+  }
+
+  /* Compact bottom timeline bar to maximize map viewport */
+  .tbar {
+    padding: 5px 10px 7px;
+  }
+
+  .tbar .tinfo,
+  .tbar .tsub,
+  .tbar .tmeta,
+  .tbar .tbar-sub {
+    display: none !important;
+  }
+
+  /* Keep Street View exit bar & mini-map compact on small screens */
+  .gm-sv-exit-bar {
+    top: 8px;
+    right: 8px;
+    left: 8px;
+    justify-content: space-between;
+    padding: 5px 8px;
+  }
+
+  .gm-sv-loc,
+  .gm-sv-badge {
+    display: none;
+  }
+
+  .gm-sv-minimap-wrap {
+    width: 148px;
+    height: 118px;
+    left: 10px;
+    bottom: 14px;
+  }
 }
 
 

@@ -12,6 +12,20 @@ import {
 } from './map.js';
 import kivuProvincesJson from '../data/kivuProvinces.json';
 import kivuRuralAdminJson from '../data/kivuRuralAdmin.json';
+import {
+  KIGALI_3D_PRESETS,
+  mountKigali3DOverlay,
+  flyKigali3DTo,
+  highlightKigali3DSector,
+  toggleKigali3DBasemap,
+  startKigali3DOrbit,
+  stopKigali3DOrbit,
+  isKigali3DOrbiting,
+  adjustKigali3DZoom,
+  setKigali3DZoomLevel,
+  getKigali3DCenter,
+  isPhotorealistic3DActive,
+} from './kigali3d.js';
 import { showMemorials } from './memorials.js';
 
 const RWANDA = { lat: -1.9403, lng: 29.8739 };
@@ -88,13 +102,112 @@ let lastSearchLng = null;
 let hudTimer = null;
 let hudUserClosed = false; // stays closed until next CRT activate
 
+// ── 3D Kigali (Three.js + WebGLOverlayView) state ────────────────────────
+let is3dActive = false;
+let active3dPreset = 'cbd';
+let active3dBase = 'hybrid';
+let returnTo3dAfterStreetView = false;
+
+// ── Google Street View Coverage & Clean Tile Mini-Map state ──────────────
+let streetCoverageLayer = null;
+let streetCoverageOn = false;
+let streetViewActive = false;
+let streetViewState = {
+  lat: -1.9433443,
+  lng: 30.0593597,
+  heading: 121.31,
+  pitch: 15.68,
+  label: 'Kigali City Tower · 8 KN 2 St',
+};
+let svMinimapZoom = 16;
+let svMinimapExpanded = false;
+let svMinimapClickBound = false;
+let activeStreetPreset = '';
+
+function isStreetViewVisible() {
+  return streetViewActive || !!streetPanorama?.getVisible();
+}
+
+export const STREET_VIEW_PRESETS = {
+  kct: {
+    label: 'Kigali City Tower · 8 KN 2 St',
+    lat: -1.9433443,
+    lng: 30.0593597,
+    lookAtLat: -1.94375,
+    lookAtLng: 30.05995,
+    heading: 121.31,
+    pitch: 15.68,
+    exactRoadCoords: true,
+  },
+  bk: {
+    label: 'Bank of Kigali HQ · KN 4 Ave',
+    lat: -1.94838,
+    lng: 30.05962,
+    lookAtLat: -1.94885,
+    lookAtLng: 30.06045,
+    heading: 115,
+    pitch: 13,
+    exactRoadCoords: true,
+  },
+  kcc: {
+    label: 'Kigali Convention Centre · KG 2 Roundabout',
+    lat: -1.95355,
+    lng: 30.09215,
+    lookAtLat: -1.9546,
+    lookAtLng: 30.0938,
+    heading: 128,
+    pitch: 10,
+    exactRoadCoords: true,
+  },
+  memorial: {
+    label: 'Kigali Genocide Memorial · KG 14 Ave Gisozi',
+    lat: -1.93065,
+    lng: 30.06088,
+    heading: 195,
+    pitch: 4,
+    exactRoadCoords: true,
+  },
+  nyamirambo: {
+    label: 'Nyamirambo · KN 2 Ave Corridor',
+    lat: -1.9762,
+    lng: 30.0445,
+    heading: 165,
+    pitch: 4,
+    exactRoadCoords: true,
+  },
+};
+
 // ── HUD helpers ──────────────────────────────────────────────────────────
-function showHud() {
-  hudUserClosed = false;
+const isSmallViewport = () => window.innerWidth <= 900;
+
+function syncMobileHudToggleBtn() {
+  const btn = document.getElementById('mobHudToggleBtn');
+  const hud = document.getElementById('gmCrtHud');
+  if (!btn) return;
+  const crtVisible = document.getElementById('gMapContainer')?.style.display === 'block';
+  const showBtn = isSmallViewport() && crtVisible && !isStreetViewVisible();
+  btn.style.display = showBtn ? 'flex' : 'none';
+  const open = !!hud?.classList.contains('mob-hud-open');
+  btn.classList.toggle('active', open);
+  btn.textContent = open ? '✕' : '🔍';
+}
+
+function showHud(forceOnMobile = false) {
   const hud = document.getElementById('gmCrtHud');
   if (!hud) return;
+  // On mobile & small screens, keep the Visit Kigali search card hidden by default to maximize map space
+  if (isSmallViewport() && !forceOnMobile) {
+    hud.classList.remove('visible', 'hiding', 'mob-hud-open');
+    syncMobileHudToggleBtn();
+    return;
+  }
+  hudUserClosed = false;
   hud.classList.add('visible');
   hud.classList.remove('hiding');
+  if (isSmallViewport() && forceOnMobile) {
+    hud.classList.add('mob-hud-open');
+  }
+  syncMobileHudToggleBtn();
   resetHudTimer();
 }
 
@@ -102,19 +215,33 @@ function hideHud(immediate = false) {
   clearTimeout(hudTimer);
   const hud = document.getElementById('gmCrtHud');
   if (!hud) return;
+  hud.classList.remove('mob-hud-open');
   if (immediate) {
     hud.classList.remove('visible', 'hiding');
   } else {
     hud.classList.add('hiding');
     hudTimer = setTimeout(() => hud.classList.remove('visible', 'hiding'), 520);
   }
+  syncMobileHudToggleBtn();
 }
+
+export function toggleMobileGmHud() {
+  const hud = document.getElementById('gmCrtHud');
+  if (!hud) return;
+  if (hud.classList.contains('mob-hud-open')) {
+    hideHud(true);
+  } else {
+    showHud(true);
+  }
+}
+window.toggleMobileGmHud = toggleMobileGmHud;
 
 function resetHudTimer() {
   clearTimeout(hudTimer);
+  if (is3dActive || isSmallViewport()) return; // keep 3D controls pinned visible on desktop; mobile uses manual toggle
   hudTimer = setTimeout(() => {
     const hud = document.getElementById('gmCrtHud');
-    if (!hud || hudUserClosed) return;
+    if (!hud || hudUserClosed || is3dActive) return;
     hud.classList.add('hiding');
     hudTimer = setTimeout(() => hud.classList.remove('visible', 'hiding'), 520);
   }, 10000);
@@ -122,7 +249,7 @@ function resetHudTimer() {
 
 export function closeGmHud() {
   hudUserClosed = true;
-  hideHud();
+  hideHud(isSmallViewport());
 }
 window.closeGmHud = closeGmHud;
 
@@ -136,7 +263,7 @@ export function getGmState() {
     zoom: gmap.getZoom(),
     lat: center?.lat() ?? null,
     lng: center?.lng() ?? null,
-    streetView: !!streetPanorama?.getVisible(),
+    streetView: isStreetViewVisible(),
     district: selectedDistrictName || null,
     sector: selectedSectorName || null,
     searchQuery: lastSearchQuery || null,
@@ -170,43 +297,12 @@ export async function applyGmState(s) {
     applyDistrictHighlightToGoogleMap(s.district);
   }
 
-  if (s.streetView && streetPanorama && !streetPanorama.getVisible()) {
-    if (streetCandidate?.latLng) {
-      // Candidate already available — enter street view immediately
-      streetPanorama.setPosition(streetCandidate.latLng);
-      streetPanorama.setVisible(true);
-      syncStreetViewMode();
-    } else if (streetViewService && typeof s.lat === 'number' && typeof s.lng === 'number') {
-      // Receiver hasn't scouted this location yet — look up coverage at the
-      // synced lat/lng and then enter street view if a panorama is found.
-      const lookupLat = s.lat;
-      const lookupLng = s.lng;
-      streetViewService.getPanorama(
-        {
-          location: { lat: lookupLat, lng: lookupLng },
-          radius: STREET_VIEW_RADIUS_METERS,
-          preference: google.maps.StreetViewPreference.NEAREST,
-          source: google.maps.StreetViewSource.DEFAULT,
-        },
-        (data, status) => {
-          if (status === google.maps.StreetViewStatus.OK && data?.location?.latLng) {
-            streetCandidate = {
-              latLng: data.location.latLng,
-              pano: data.location.pano,
-              description: data.location.description || '',
-            };
-            if (streetPanorama && !streetPanorama.getVisible()) {
-              streetPanorama.setPosition(streetCandidate.latLng);
-              streetPanorama.setVisible(true);
-              syncStreetViewMode();
-            }
-          }
-        }
-      );
-    }
-  } else if (!s.streetView && streetPanorama?.getVisible()) {
-    streetPanorama.setVisible(false);
-    syncStreetViewMode();
+  if (s.streetView && !isStreetViewVisible()) {
+    const targetLat = typeof s.lat === 'number' ? s.lat : STREET_VIEW_PRESETS.kct.lat;
+    const targetLng = typeof s.lng === 'number' ? s.lng : STREET_VIEW_PRESETS.kct.lng;
+    openGmStreetViewAt(targetLat, targetLng, { fallbackToKct: true });
+  } else if (!s.streetView && isStreetViewVisible()) {
+    exitGmStreetView();
   }
 }
 
@@ -239,7 +335,7 @@ function updateVisitUi() {
   const note = document.getElementById('gVisitNote');
   if (!shell) return;
   const mapVisible = !!gmap && document.getElementById('gMapContainer').style.display === 'block';
-  const panoramaVisible = !!streetPanorama?.getVisible();
+  const panoramaVisible = isStreetViewVisible();
   const showVisit = mapVisible && !panoramaVisible;
   shell.style.display = showVisit ? 'flex' : 'none';
   if (note) note.style.display = showVisit && visitSearchActive ? 'block' : 'none';
@@ -247,13 +343,60 @@ function updateVisitUi() {
 }
 
 function syncStreetViewMode() {
-  const panoramaVisible = !!streetPanorama?.getVisible();
-  document.getElementById('mapWrap')?.classList.toggle(
-    'street-view-active',
-    panoramaVisible
-  );
+  const panoramaVisible = isStreetViewVisible();
+  const wrap = document.getElementById('mapWrap');
+  wrap?.classList.toggle('street-view-active', panoramaVisible);
+  document.getElementById('hdrStreetBtn')?.classList.toggle('on', panoramaVisible);
+
+  const container3d = document.getElementById('gMap3dContainer');
+  const iframeWrap = document.getElementById('gmSvIframeWrap');
+  const exitBar = document.getElementById('gmSvExitBar');
+  const exitBtn = document.getElementById('gmSvExitBtn');
+  const minimapWrap = document.getElementById('gmSvMinimapWrap');
+
+  if (panoramaVisible) {
+    // If entering Street View from 3D Kigali, temporarily hide 3D WebGL canvas so 360° Street View fills viewport
+    if (is3dActive && container3d && container3d.style.display !== 'none') {
+      returnTo3dAfterStreetView = true;
+      stopKigali3DOrbit();
+      container3d.style.display = 'none';
+    }
+    if (iframeWrap) iframeWrap.style.display = 'block';
+    if (exitBar) {
+      exitBar.style.display = 'flex';
+      exitBar.querySelectorAll('.gm-sv-hop-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.svHop === activeStreetPreset);
+      });
+    }
+    if (exitBtn) {
+      exitBtn.textContent = returnTo3dAfterStreetView ? '← BACK TO 3D KIGALI' : '✕ EXIT STREET VIEW';
+    }
+    if (minimapWrap) minimapWrap.style.display = 'block';
+    syncSvMinimap();
+  } else {
+    if (iframeWrap) iframeWrap.style.display = 'none';
+    if (exitBar) exitBar.style.display = 'none';
+    if (minimapWrap) minimapWrap.style.display = 'none';
+    activeStreetPreset = '';
+
+    // Restore 3D Kigali automatically if user launched Street View from 3D Kigali!
+    if (returnTo3dAfterStreetView) {
+      returnTo3dAfterStreetView = false;
+      if (is3dActive && container3d) {
+        container3d.style.display = 'block';
+        const { lat, lng, heading } = streetViewState;
+        if (lat >= -2.10 && lat <= -1.80 && lng >= 29.92 && lng <= 30.24) {
+          flyKigali3DTo(lat, lng, { zoom: 16.9, tilt: 62, heading: heading ?? 34 });
+        }
+      }
+    }
+  }
+
   setBoundaryOverlaysVisible(!panoramaVisible && document.getElementById('gMapContainer')?.style.display === 'block');
   updateVisitUi();
+  update3dUi();
+  updateStreetUi();
+  syncMobileHudToggleBtn();
 }
 
 function loadAPI() {
@@ -272,6 +415,7 @@ function loadAPI() {
     const previousAuthFailure = window.gm_authFailure;
     window.gm_authFailure = () => {
       previousAuthFailure?.();
+      if (is3dActive) return;
       showGoogleMapError(new Error('Invalid Google Maps API Key'));
     };
 
@@ -318,78 +462,152 @@ export function syncGmZoomControl() {
 }
 
 export function setGmZoom(value) {
+  if (is3dActive) {
+    setKigali3DZoomLevel(value);
+    const val = document.getElementById('zoomVal');
+    if (val) val.textContent = '3D';
+    return;
+  }
   if (!gmap) return;
   gmap.setZoom(clampGmZoom(value));
   syncGmZoomControl();
 }
 
 export function zoomGmIn() {
+  if (is3dActive) {
+    adjustKigali3DZoom(0.65);
+    return;
+  }
   if (!gmap) return;
   setGmZoom((gmap.getZoom() || GM_MIN_ZOOM) + 1);
 }
 
 export function zoomGmOut() {
+  if (is3dActive) {
+    adjustKigali3DZoom(-0.65);
+    return;
+  }
   if (!gmap) return;
   setGmZoom((gmap.getZoom() || GM_MIN_ZOOM) - 1);
 }
 
-function updateStreetUi() {
+function update3dUi(noteMsg = '') {
+  const shell = document.getElementById('g3dShell');
+  const btn = document.getElementById('g3dBtn');
+  const orbitBtn = document.getElementById('g3dOrbitBtn');
+  const baseBtn = document.getElementById('g3dBaseBtn');
+  const presets = document.getElementById('g3dPresets');
+  const note = document.getElementById('g3dNote');
+  if (!shell || !btn) return;
+
+  const crtVisible = document.getElementById('gMapContainer')?.style.display === 'block';
+  const inPanorama = isStreetViewVisible();
+  shell.style.display = (crtVisible && !inPanorama) ? 'flex' : 'none';
+
+  btn.classList.toggle('active', is3dActive);
+  btn.textContent = is3dActive ? '✕ EXIT 3D KIGALI' : '▲ 3D KIGALI';
+
+  const orbiting = isKigali3DOrbiting();
+  if (orbitBtn) {
+    orbitBtn.style.display = is3dActive ? 'inline-block' : 'none';
+    orbitBtn.classList.toggle('active', orbiting);
+    orbitBtn.textContent = orbiting ? '■ STOP' : '↻ ORBIT';
+  }
+  if (baseBtn) {
+    baseBtn.style.display = is3dActive ? 'inline-block' : 'none';
+    const photoreal = isPhotorealistic3DActive();
+    baseBtn.classList.toggle('active', active3dBase === 'hybrid');
+    if (photoreal) {
+      baseBtn.textContent = active3dBase === 'hybrid' ? 'HIDE MASSING' : '3D MASSING';
+    } else {
+      baseBtn.textContent = active3dBase === 'hybrid' ? 'DARK MAP' : 'SATELLITE';
+    }
+  }
+  if (presets) {
+    presets.style.display = is3dActive ? 'flex' : 'none';
+    presets.querySelectorAll('.gm-3d-preset').forEach(b => {
+      b.classList.toggle('active', b.dataset['3dPreset'] === active3dPreset);
+    });
+  }
+  if (note) {
+    note.style.display = (is3dActive || !!noteMsg) ? 'block' : 'none';
+    const defaultNote = isPhotorealistic3DActive()
+      ? 'Google Map Tiles API · Photorealistic 3D Tiles active · Shift+Drag to tilt & rotate'
+      : 'Google Map Tiles API (3D Tiles) · Shift+Drag to tilt & rotate';
+    note.textContent = noteMsg || defaultNote;
+  }
+}
+
+function updateStreetUi(customNote = '') {
   const shell = document.getElementById('gStreetShell');
   const btn = document.getElementById('gStreetBtn');
+  const covBtn = document.getElementById('gStreetCoverageBtn');
+  const presets = document.getElementById('gStreetPresets');
   const note = document.getElementById('gStreetNote');
   if (!shell || !btn || !note) return;
 
   const mapVisible = document.getElementById('gMapContainer')?.style.display === 'block';
-  if (!mapVisible) {
+  const inPanorama = isStreetViewVisible();
+  if (!mapVisible || inPanorama) {
     shell.style.display = 'none';
     return;
   }
 
-  const inPanorama = !!streetPanorama?.getVisible();
-  if (inPanorama) {
-    shell.style.display = 'flex';
-    btn.disabled = false;
-    btn.classList.add('active');
-    btn.textContent = 'EXIT STREET VIEW';
-    note.textContent = 'Interactive 360 panorama active';
+  shell.style.display = 'flex';
+  btn.disabled = false;
+  btn.classList.remove('active');
+
+  if (covBtn) {
+    covBtn.classList.toggle('active', streetCoverageOn);
+    covBtn.textContent = streetCoverageOn ? '✕ BLUE ROADS' : 'BLUE ROADS';
+  }
+
+  if (presets) {
+    presets.querySelectorAll('.gm-street-preset').forEach(b => {
+      b.classList.toggle('active', b.dataset.svPreset === activeStreetPreset);
+    });
+  }
+
+  if (customNote) {
+    btn.textContent = '🚶 STREET VIEW';
+    note.textContent = customNote;
     if (!hudUserClosed) showHud();
     return;
   }
 
-  const zoom = gmap?.getZoom() || 0;
-  shell.style.display = 'flex';
+  if (is3dActive) {
+    btn.textContent = '🚶 STREET VIEW HERE';
+    note.textContent = 'Click 🚶 on any 3D skyscraper, double-click a 3D street, or pick a preset.';
+    if (!hudUserClosed) showHud();
+    return;
+  }
 
-  if (zoom < STREET_VIEW_MIN_ZOOM) {
-    btn.disabled = true;
-    btn.classList.remove('active');
-    btn.textContent = 'STREET VIEW';
-    note.textContent = `Zoom in closer (Z${zoom}/${STREET_VIEW_MIN_ZOOM}) to check Street View`;
+  if (streetCoverageOn) {
+    btn.textContent = '🚶 ENTER STREET VIEW';
+    note.textContent = 'Blue Street View roads active — click any blue road on the map to drop in!';
     if (!hudUserClosed) showHud();
     return;
   }
 
   if (streetCoveragePending) {
-    btn.disabled = true;
-    btn.classList.remove('active');
-    btn.textContent = 'CHECKING...';
-    note.textContent = 'Scanning for Google Street View coverage...';
+    btn.textContent = '🚶 SCANNING...';
+    note.textContent = 'Checking nearby Google Street View 360° panorama...';
     if (!hudUserClosed) showHud();
     return;
   }
 
   if (streetCandidate) {
-    btn.disabled = false;
-    btn.classList.remove('active');
-    btn.textContent = 'ENTER STREET VIEW';
-    note.textContent = streetCandidate.description || 'Coverage available near viewport center';
+    btn.textContent = '🚶 ENTER STREET VIEW';
+    note.textContent = streetCandidate.description || '360° Street View ready at viewport center';
     if (!hudUserClosed) showHud();
     return;
   }
 
-  btn.disabled = true;
-  btn.classList.remove('active');
-  btn.textContent = 'NO COVERAGE';
-  note.textContent = 'No Street View coverage found at this location';
+  const zoom = gmap?.getZoom() || 0;
+  btn.textContent = '🚶 STREET VIEW';
+  note.textContent = zoom < STREET_VIEW_MIN_ZOOM
+    ? 'Click to jump to Kigali Street View, or enable BLUE ROADS to click any street.'
+    : 'Click a preset above or enable BLUE ROADS to pick a nearby covered road.';
   if (!hudUserClosed) showHud();
 }
 
@@ -509,6 +727,10 @@ export function fitGmToRegion() {
 }
 
 export function resetGmView() {
+  if (is3dActive) {
+    flyKigali3DPreset('cbd');
+    return;
+  }
   clearGmSectorHighlight();
   applyDistrictHighlightToGoogleMap('');
   selectedKivuRuralKey = '';
@@ -520,6 +742,144 @@ export function resetGmView() {
   fitGmToRegion();
   syncGmZoomControl();
 }
+
+function set3dSituationPanelHidden(hidden) {
+  const sPan = document.getElementById('sPan');
+  if (hidden) {
+    document.body.classList.add('kigali-3d-mode');
+    if (sPan) {
+      if (!sPan.classList.contains('panel-closed')) {
+        sPan.classList.add('panel-closed');
+        sPan.dataset.closedBy3d = 'true';
+      }
+      if (sPan.classList.contains('mob-open')) {
+        sPan.classList.remove('mob-open');
+        document.getElementById('mobBackdrop')?.classList.remove('vis');
+        sPan.dataset.closedBy3d = 'true';
+      }
+    }
+  } else {
+    document.body.classList.remove('kigali-3d-mode');
+    if (sPan && sPan.dataset.closedBy3d === 'true') {
+      delete sPan.dataset.closedBy3d;
+      if (sPan.dataset.closedBySector !== 'true' && sPan.dataset.closedByKivu !== 'true') {
+        sPan.classList.remove('panel-closed');
+      }
+    }
+  }
+}
+
+export async function toggleKigali3D() {
+  const btn = document.getElementById('g3dBtn');
+  const container3d = document.getElementById('gMap3dContainer');
+  if (!container3d) return;
+
+  if (is3dActive) {
+    is3dActive = false;
+    stopKigali3DOrbit();
+    set3dSituationPanelHidden(false);
+    container3d.style.display = 'none';
+    const c = getKigali3DCenter();
+    if (gmap && c) {
+      gmap.panTo(c);
+      if ((gmap.getZoom() || 9) < 13) gmap.setZoom(14);
+    }
+    update3dUi();
+    updateStreetUi();
+    syncGmZoomControl();
+    resetHudTimer();
+    return;
+  }
+
+  if (isStreetViewVisible()) {
+    exitGmStreetView();
+  }
+  closeKivuPanel({ manual: false });
+  set3dSituationPanelHidden(true);
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'LOADING 3D...';
+  }
+
+  try {
+    await loadAPI();
+    is3dActive = true;
+    container3d.style.display = 'block';
+    await mountKigali3DOverlay(container3d, (lat, lng) => {
+      const el = document.getElementById('coordD');
+      if (el) el.textContent = formatCoord(lat, lng);
+    });
+    if (isPhotorealistic3DActive()) {
+      active3dBase = 'roadmap';
+    }
+    showHud();
+    clearTimeout(hudTimer);
+
+    const sectLower = (selectedSectorName || '').toLowerCase().trim();
+    if (sectLower === 'nyamirambo' || sectLower === 'rwezamenyo') {
+      flyKigali3DPreset('nyamirambo');
+    } else if (sectLower === 'muhima') {
+      flyKigali3DPreset('muhima');
+    } else if (sectLower === 'kimihurura' || sectLower === 'kacyiru') {
+      flyKigali3DPreset('kcc');
+    } else {
+      flyKigali3DPreset('cbd');
+    }
+
+    const val = document.getElementById('zoomVal');
+    if (val) val.textContent = '3D';
+    update3dUi();
+    updateStreetUi();
+  } catch (err) {
+    console.warn('3D Kigali initialization failed:', err);
+    is3dActive = false;
+    set3dSituationPanelHidden(false);
+    container3d.style.display = 'none';
+    update3dUi(`3D error: ${err?.message || 'Could not load 3D tiles'}`);
+    updateStreetUi();
+  } finally {
+    if (btn) btn.disabled = false;
+    if (is3dActive) update3dUi();
+  }
+}
+
+export function flyKigali3DPreset(key) {
+  const preset = KIGALI_3D_PRESETS[key] || KIGALI_3D_PRESETS.cbd;
+  active3dPreset = KIGALI_3D_PRESETS[key] ? key : 'cbd';
+  highlightKigali3DSector('');
+  flyKigali3DTo(preset.lat, preset.lng, {
+    zoom: preset.zoom,
+    tilt: preset.tilt,
+    heading: preset.heading,
+  });
+  update3dUi(`3D Skyline: ${preset.label}`);
+}
+
+export function orbitKigali3D() {
+  if (!is3dActive) return;
+  const started = startKigali3DOrbit(() => update3dUi());
+  update3dUi(started ? '360° Skyline Orbit active · Click STOP to pause' : '');
+}
+
+export function toggleKigali3DBase() {
+  if (!is3dActive) return;
+  active3dBase = toggleKigali3DBasemap();
+  if (isPhotorealistic3DActive()) {
+    update3dUi(active3dBase === 'hybrid'
+      ? 'Google Photorealistic 3D Tiles + 3D Massing Overlay active'
+      : 'Google Photorealistic 3D Tiles active · Shift+Drag to rotate');
+    return;
+  }
+  update3dUi(active3dBase === 'hybrid'
+    ? 'Satellite Base + 3D Buildings active'
+    : 'Dark Vector Base + 62° 3D Tilt active · Shift+Drag to rotate');
+}
+
+window.toggleKigali3D = toggleKigali3D;
+window.flyKigali3DPreset = flyKigali3DPreset;
+window.orbitKigali3D = orbitKigali3D;
+window.toggleKigali3DBase = toggleKigali3DBase;
 
 function escapeAttr(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -634,6 +994,8 @@ function syncKivuPanelSelectionUi(scrollActiveIntoView = false) {
 }
 
 export function openKivuPanel(opts = {}) {
+  // On mobile & small screens, never auto-pop the Kivu left menu on hover (maximizes map space)
+  if (isSmallViewport() && !opts.force) return;
   if (!opts.force && Date.now() < kivuHoverCooldownUntil) return;
   if (!kivuPanelBuilt) buildKivuPanelTable('all');
 
@@ -832,7 +1194,7 @@ function setBoundaryOverlaysVisible(visible) {
 function syncBoundaryZoomStyles() {
   if (!gmap) return;
   const zoom = gmap.getZoom() || GM_MIN_ZOOM;
-  const panoramaVisible = !!streetPanorama?.getVisible();
+  const panoramaVisible = isStreetViewVisible();
   const mapVisible = !panoramaVisible && document.getElementById('gMapContainer')?.style.display === 'block';
 
   // 1. Zoom-adaptive screen-fixed Kivu labels (bigger area names hide when zooming into territories/sectors/chiefdoms)
@@ -1235,7 +1597,7 @@ function renderSectorOverlayCollection(geojson, interactiveSet) {
   const zoom = gmap.getZoom() || GM_MIN_ZOOM;
   const sectWeight = zoom >= 12 ? 1.15 : zoom >= 10 ? 0.85 : 0.65;
   const sectOpacity = zoom >= 12 ? 0.82 : zoom >= 10 ? 0.54 : 0.35;
-  const panoramaVisible = !!streetPanorama?.getVisible();
+  const panoramaVisible = isStreetViewVisible();
   const visible = !panoramaVisible && document.getElementById('gMapContainer')?.style.display === 'block';
 
   geojson.features.forEach(feature => {
@@ -1321,6 +1683,16 @@ function applyDistrictHighlightToGoogleMap(name) {
 }
 
 export function focusGmDistrict(name, lat, lng) {
+  if (is3dActive) {
+    const key = (name || '').toLowerCase().trim();
+    if (key === 'nyarugenge') flyKigali3DPreset('cbd');
+    else if (key === 'gasabo') flyKigali3DPreset('kcc');
+    else {
+      active3dPreset = '';
+      flyKigali3DTo(lat, lng, { zoom: 15.6, tilt: 60, heading: 24 });
+      update3dUi(`3D View: ${name} District`);
+    }
+  }
   if (!gmap) return;
   gmInitialFitPending = false;
   clearGmSectorHighlight();
@@ -1387,6 +1759,13 @@ export async function focusGmSector(name, lat, lng) {
 
   // Clear any active district highlight
   applyDistrictHighlightToGoogleMap('');
+
+  if (is3dActive) {
+    active3dPreset = '';
+    highlightKigali3DSector(name);
+    flyKigali3DTo(lat, lng, { zoom: 16.4, tilt: 62, heading: 28 });
+    update3dUi(`3D Sector Focus: ${name}`);
+  }
 
   // Initial pan to fallback coords while GeoJSON loads
   gmap.panTo({ lat, lng });
@@ -1495,119 +1874,863 @@ export async function focusGmSector(name, lat, lng) {
   window.__onGmChange?.('gmState', getGmState());
 }
 
-export function searchGmPlace(query) {
-  if (!query || !query.trim()) {
-    setVisitStatus('Type a location to search in Kigali');
-    return;
+export const KIGALI_CITY_TOWER = {
+  name: 'Kigali City Tower',
+  address: '8 KN 2 St, Nyarugenge, Kigali, Rwanda',
+  lat: -1.9437,
+  lng: 30.0598,
+  zoom: 18,
+};
+
+export async function focusGmKigaliCityTower() {
+  gmInitialFitPending = false;
+  if (!gmap) {
+    try {
+      await initGoogleMap();
+      showGoogleMap();
+    } catch (err) {
+      console.warn('Google Maps unavailable for Kigali City Tower focus:', err);
+      return;
+    }
   }
 
-  const trimmed = query.trim();
-  setVisitStatus(`Searching "${trimmed}"...`, true);
+  closeKivuPanel({ manual: false });
+  if (isStreetViewVisible()) {
+    exitGmStreetView();
+  }
 
-  const applySearchResult = (loc, name, address) => {
-    if (!gmap) return;
-    gmap.panTo(loc);
-    gmap.setZoom(16);
+  const pos = { lat: KIGALI_CITY_TOWER.lat, lng: KIGALI_CITY_TOWER.lng };
+  gmap.setMapTypeId(google.maps.MapTypeId.HYBRID);
+  gmap.panTo(pos);
+  gmap.setZoom(KIGALI_CITY_TOWER.zoom);
+
+  if (visitMarker) visitMarker.setMap(null);
+  visitMarker = new google.maps.Marker({
+    position: pos,
+    map: gmap,
+    icon: createVisitIcon(),
+    title: `${KIGALI_CITY_TOWER.name} — ${KIGALI_CITY_TOWER.address}`,
+    zIndex: 100,
+  });
+
+  lastSearchQuery = `${KIGALI_CITY_TOWER.name}, ${KIGALI_CITY_TOWER.address}`;
+  lastSearchLat = KIGALI_CITY_TOWER.lat;
+  lastSearchLng = KIGALI_CITY_TOWER.lng;
+
+  const input = document.getElementById('gVisitInput');
+  if (input) input.value = `${KIGALI_CITY_TOWER.name}, 8 KN 2 St, Kigali`;
+
+  if (is3dActive) {
+    active3dPreset = 'cbd';
+    flyKigali3DTo(KIGALI_CITY_TOWER.lat, KIGALI_CITY_TOWER.lng, {
+      zoom: 17.6,
+      tilt: 64,
+      heading: 34,
+    });
+    update3dUi(`3D Focus: ${KIGALI_CITY_TOWER.name} (${KIGALI_CITY_TOWER.address})`);
+  }
+
+  setVisitStatus(`${KIGALI_CITY_TOWER.name} — ${KIGALI_CITY_TOWER.address}`, false, true);
+  syncCoordDisplay(new google.maps.LatLng(pos.lat, pos.lng));
+  syncGmZoomControl();
+  syncBoundaryZoomStyles();
+  scheduleStreetViewCheck();
+  showHud();
+  window.__onGmChange?.('gmState', getGmState());
+}
+
+const KIGALI_KNOWN_PLACES = [
+  { name: 'Kigali City Tower', aliases: ['kct', 'city tower', '8 kn 2 st'], address: '8 KN 2 St, Nyarugenge, Kigali', lat: -1.9437, lng: 30.0598, kind: 'building', zoom: 18 },
+  { name: 'Bank of Kigali HQ', aliases: ['bk', 'bk hq', 'bank of kigali'], address: 'KN 4 Ave, Nyarugenge, Kigali', lat: -1.94885, lng: 30.06045, kind: 'business', zoom: 18 },
+  { name: 'I&M Bank HQ', aliases: ['i&m bank', 'im bank', 'i and m bank'], address: 'KN 3 Ave, Nyarugenge, Kigali', lat: -1.9502, lng: 30.0608, kind: 'business', zoom: 18 },
+  { name: 'CHIC Complex', aliases: ['chic', 'chic building', 'chic mall'], address: 'KN 2 Ave, Nyarugenge, Kigali', lat: -1.9453, lng: 30.0574, kind: 'building', zoom: 18 },
+  { name: 'Grand Pension Plaza', aliases: ['grand pension', 'rssb grand pension'], address: 'KN 2 St, Nyarugenge, Kigali', lat: -1.9479, lng: 30.0601, kind: 'building', zoom: 18 },
+  { name: 'Ubumwe Grande Hotel', aliases: ['ubumwe grande', 'ubumwe hotel'], address: 'KN 67 St, Kiyovu, Kigali', lat: -1.9509, lng: 30.0612, kind: 'business', zoom: 18 },
+  { name: 'Centenary House', aliases: ['centenary', 'centenary building'], address: 'KN 4 Ave, Nyarugenge, Kigali', lat: -1.9472, lng: 30.0589, kind: 'building', zoom: 18 },
+  { name: 'Kigali Convention Centre', aliases: ['kcc', 'convention center', 'convention centre', 'radisson blu', 'radisson'], address: 'KG 2 Roundabout, Kimihurura, Kigali', lat: -1.9546, lng: 30.0938, kind: 'building', zoom: 17 },
+  { name: 'Kigali Heights', aliases: ['kigali heights mall', 'heights'], address: 'KG 7 Ave, Kimihurura, Kigali', lat: -1.9538, lng: 30.0919, kind: 'building', zoom: 18 },
+  { name: 'Kigali Marriott Hotel', aliases: ['marriott', 'marriott hotel', 'kigali marriott'], address: 'KN 3 Ave, Nyarugenge, Kigali', lat: -1.9536, lng: 30.0622, kind: 'business', zoom: 18 },
+  { name: 'Kigali Serena Hotel', aliases: ['serena', 'serena hotel', 'kigali serena'], address: 'KN 3 Ave, Kiyovu, Kigali', lat: -1.9562, lng: 30.0631, kind: 'business', zoom: 18 },
+  { name: 'Hôtel des Mille Collines', aliases: ['mille collines', 'hotel des mille collines', 'hotel rwanda'], address: '2 KN 6 Ave, Kiyovu, Kigali', lat: -1.9469, lng: 30.0619, kind: 'business', zoom: 18 },
+  { name: 'Kigali Genocide Memorial', aliases: ['gisozi memorial', 'genocide memorial', 'kigali memorial'], address: 'KG 14 Ave, Gisozi, Gasabo, Kigali', lat: -1.9309, lng: 30.0608, kind: 'landmark', zoom: 17 },
+  { name: 'Amahoro National Stadium', aliases: ['amahoro', 'amahoro stadium'], address: 'KG 17 Ave, Remera, Gasabo, Kigali', lat: -1.9551, lng: 30.1149, kind: 'landmark', zoom: 17 },
+  { name: 'BK Arena', aliases: ['kigali arena', 'arena'], address: 'KG 17 Ave, Remera, Gasabo, Kigali', lat: -1.9529, lng: 30.1157, kind: 'landmark', zoom: 17 },
+  { name: 'Kigali International Airport', aliases: ['airport', 'kanombe airport', 'kgl airport'], address: 'KN 5 Rd, Kanombe, Kicukiro, Kigali', lat: -1.9686, lng: 30.1395, kind: 'landmark', zoom: 16 },
+  { name: 'King Faisal Hospital', aliases: ['king faisal', 'faisal hospital', 'kfh'], address: 'KG 544 St, Kacyiru, Gasabo, Kigali', lat: -1.9445, lng: 30.0956, kind: 'business', zoom: 17 },
+  { name: 'CHUK Hospital', aliases: ['chuk', 'university teaching hospital of kigali'], address: 'KN 4 Ave, Nyarugenge, Kigali', lat: -1.9556, lng: 30.0603, kind: 'business', zoom: 17 },
+  { name: 'Nyabugogo Bus Terminal', aliases: ['nyabugogo', 'nyabugogo market', 'nyabugogo park'], address: 'KN 1 Rd, Muhima, Nyarugenge, Kigali', lat: -1.9404, lng: 30.0442, kind: 'area', zoom: 16 },
+  { name: 'Kimironko Market', aliases: ['kimironko market', 'kimironko bus park'], address: 'KG 194 St, Kimironko, Gasabo, Kigali', lat: -1.9412, lng: 30.1257, kind: 'business', zoom: 17 },
+  { name: 'MTN Centre Nyarutarama', aliases: ['mtn', 'mtn center', 'mtn centre', 'mtn rwanda'], address: 'KG 9 Ave, Nyarutarama, Gasabo, Kigali', lat: -1.9389, lng: 30.1066, kind: 'business', zoom: 18 },
+  { name: 'University of Rwanda CST', aliases: ['ur cst', 'kist', 'university of rwanda', 'nyarugenge campus'], address: 'KN 7 Ave, Nyarugenge, Kigali', lat: -1.9585, lng: 30.0637, kind: 'landmark', zoom: 17 },
+  { name: 'Camp Kigali Memorial', aliases: ['camp kigali'], address: 'KN 3 Ave, Nyarugenge, Kigali', lat: -1.9571, lng: 30.0596, kind: 'landmark', zoom: 17 },
+  { name: 'Kigali Pelé Stadium', aliases: ['nyamirambo stadium', 'pele stadium', 'regional stadium'], address: 'KN 2 Ave, Nyamirambo, Nyarugenge, Kigali', lat: -1.9786, lng: 30.0437, kind: 'landmark', zoom: 17 },
+  { name: 'Inema Arts Center', aliases: ['inema', 'inema arts'], address: 'KG 563 St, Kacyiru, Kigali', lat: -1.9369, lng: 30.0928, kind: 'business', zoom: 18 },
+  { name: 'Question Coffee', aliases: ['question coffee kigali', 'question coffee gishushu'], address: 'KG 8 Ave, Gishushu / Kibagabaga, Kigali', lat: -1.9545, lng: 30.1047, kind: 'business', zoom: 18 },
+  { name: 'Heaven Restaurant', aliases: ['heaven kigali', 'heaven hotel', 'the retreat'], address: 'KN 29 St, Kiyovu, Kigali', lat: -1.9522, lng: 30.0666, kind: 'business', zoom: 18 },
+  { name: 'Kiyovu', aliases: ['kiyovu kigali', 'lower kiyovu', 'upper kiyovu'], address: 'Kiyovu Neighborhood, Nyarugenge, Kigali', lat: -1.9538, lng: 30.0614, kind: 'area', zoom: 16 },
+  { name: 'Nyarutarama', aliases: ['nyarutarama kigali', 'kigali golf'], address: 'Nyarutarama, Remera / Gasabo, Kigali', lat: -1.9355, lng: 30.1060, kind: 'area', zoom: 16 },
+  { name: 'Kibagabaga', aliases: ['kibagabaga hospital', 'kibagabaga kigali'], address: 'Kibagabaga, Kimironko / Gasabo, Kigali', lat: -1.9325, lng: 30.1112, kind: 'area', zoom: 16 },
+  { name: 'Gacuriro', aliases: ['gacuriro kigali', 'vision city'], address: 'Gacuriro / Vision City, Kinyinya, Gasabo, Kigali', lat: -1.9228, lng: 30.0938, kind: 'area', zoom: 16 },
+  { name: 'Rebero', aliases: ['mount rebero', 'rebero hill', 'rebero memorial'], address: 'Rebero Ridge, Kicukiro, Kigali', lat: -2.0125, lng: 30.0725, kind: 'area', zoom: 15 },
+  { name: 'Kabeza', aliases: ['kabeza kigali'], address: 'Kabeza, Kanombe / Kicukiro, Kigali', lat: -1.9765, lng: 30.1180, kind: 'area', zoom: 16 },
+  { name: 'Rwandex', aliases: ['rwandex kigali', 'sonatubes'], address: 'KK 15 Rd, Kicukiro, Kigali', lat: -1.9735, lng: 30.0835, kind: 'area', zoom: 16 },
+  { name: '2000 Hotel Downtown', aliases: ['2000 hotel', 'hotel 2000'], address: 'KN 82 St, Nyarugenge, Kigali', lat: -1.9451, lng: 30.0590, kind: 'business', zoom: 18 },
+  { name: 'RSSB Tower', aliases: ['rssb', 'rssb building'], address: 'KN 3 Rd, Kiyovu, Nyarugenge, Kigali', lat: -1.9508, lng: 30.0628, kind: 'building', zoom: 18 },
+  { name: 'NorrskeN House Kigali', aliases: ['norrsken', 'norrsken house', 'norrsken kigali'], address: '1 KN 78 St, Nyarugenge, Kigali', lat: -1.9516, lng: 30.0598, kind: 'business', zoom: 18 },
+];
+
+function computeFeatureBoundsAndCenter(geometry) {
+  const paths = geometryToGmPaths(geometry);
+  if (!paths.length) return null;
+  let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+  paths.forEach(ring => ring.forEach(pt => {
+    if (pt.lat < minLat) minLat = pt.lat;
+    if (pt.lat > maxLat) maxLat = pt.lat;
+    if (pt.lng < minLng) minLng = pt.lng;
+    if (pt.lng > maxLng) maxLng = pt.lng;
+  }));
+  return {
+    paths,
+    center: { lat: (minLat + maxLat) * 0.5, lng: (minLng + maxLng) * 0.5 },
+    bounds: { south: minLat, north: maxLat, west: minLng, east: maxLng },
+  };
+}
+
+async function searchRwandaAdminPolygons(query) {
+  const q = query.toLowerCase().replace(/\b(sector|umurenge|district|akarere|cell|village|rwanda|kigali)\b/gi, '').trim();
+  if (q.length < 3) return null;
+  const wantsDistrict = /\bdistrict\b|\bakarere\b/i.test(query);
+  const wantsSector = /\bsector\b|\bumurenge\b/i.test(query);
+
+  // 1. Check all 30 Rwanda Districts
+  if (!wantsSector) {
+    try {
+      const distGeo = await getDistrictGeoJson();
+      const feat = (distGeo?.features || []).find(f => {
+        const n = (f.properties?.shapeName || '').toLowerCase().trim();
+        return n === q || (wantsDistrict && (n.includes(q) || q.includes(n)));
+      });
+      if (feat?.geometry) {
+        const info = computeFeatureBoundsAndCenter(feat.geometry);
+        if (info) {
+          return {
+            name: `${feat.properties.shapeName} District`,
+            rawName: feat.properties.shapeName,
+            address: `${feat.properties.shapeName} District, Rwanda`,
+            lat: info.center.lat,
+            lng: info.center.lng,
+            bounds: info.bounds,
+            paths: info.paths,
+            kind: 'district',
+            zoom: 12,
+            source: 'rwanda-adm2',
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 2. Check all 416 Rwanda Sectors (ADM3)
+  try {
+    const sectGeo = await getAllSectorGeoJson();
+    const feats = sectGeo?.features || [];
+    const exact = feats.find(f => (f.properties?.shapeName || '').toLowerCase().trim() === q);
+    const partial = !exact && wantsSector
+      ? feats.find(f => {
+          const n = (f.properties?.shapeName || '').toLowerCase().trim();
+          return n.includes(q) || q.includes(n);
+        })
+      : null;
+    const feat = exact || partial;
+    if (feat?.geometry) {
+      const info = computeFeatureBoundsAndCenter(feat.geometry);
+      if (info) {
+        return {
+          name: `${feat.properties.shapeName} Sector`,
+          rawName: feat.properties.shapeName,
+          address: `${feat.properties.shapeName} Sector (Umurenge), Rwanda`,
+          lat: info.center.lat,
+          lng: info.center.lng,
+          bounds: info.bounds,
+          paths: info.paths,
+          kind: 'sector',
+          zoom: 14,
+          source: 'rwanda-adm3',
+        };
+      }
+    }
+  } catch (_) {}
+
+  // 3. Check Kivu Rural Sectors (12) & Chiefdoms (28)
+  const kivuMatch = (kivuRuralAdminJson?.features || []).find(f => {
+    const n = (f.properties?.name || '').toLowerCase().trim();
+    return n === q;
+  });
+  if (kivuMatch?.geometry) {
+    const info = computeFeatureBoundsAndCenter(kivuMatch.geometry);
+    if (info) {
+      const p = kivuMatch.properties;
+      return {
+        name: `${p.kind} de ${p.name}`,
+        rawName: p.name,
+        address: `Territoire de ${p.territory}, ${p.province}, DRC`,
+        lat: info.center.lat,
+        lng: info.center.lng,
+        bounds: info.bounds,
+        paths: info.paths,
+        kind: 'kivu',
+        zoom: 12,
+        source: 'kivu-admin',
+      };
+    }
+  }
+
+  return null;
+}
+
+async function searchLiveOsmRwanda(query) {
+  const hasRwanda = /\brwanda\b/i.test(query);
+  const hasKigali = /\bkigali\b/i.test(query);
+  const photonQuery = hasRwanda ? query : `${query}, Rwanda`;
+
+  const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(photonQuery)}&lat=-1.9441&lon=30.0619&limit=6`;
+  const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=rw&addressdetails=1&limit=6&q=${encodeURIComponent(query)}`;
+  const nomKigaliUrl = !hasKigali && !hasRwanda
+    ? `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=rw&addressdetails=1&limit=4&q=${encodeURIComponent(`${query}, Kigali`)}`
+    : null;
+
+  const [photonRes, nomRes, nomKigaliRes] = await Promise.allSettled([
+    fetch(photonUrl).then(r => (r.ok ? r.json() : null)),
+    fetch(nomUrl).then(r => (r.ok ? r.json() : null)),
+    nomKigaliUrl ? fetch(nomKigaliUrl).then(r => (r.ok ? r.json() : null)) : Promise.resolve(null),
+  ]);
+
+  const candidates = [];
+
+  // Parse Nominatim Kigali-biased results first
+  if (nomKigaliRes.status === 'fulfilled' && Array.isArray(nomKigaliRes.value)) {
+    for (const item of nomKigaliRes.value) {
+      const lat = Number(item.lat), lng = Number(item.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      candidates.push({
+        name: item.name || item.display_name?.split(',')[0] || query,
+        address: item.display_name || 'Kigali, Rwanda',
+        lat,
+        lng,
+        kind: item.category || item.type || 'place',
+        zoom: (item.category === 'boundary' || item.type === 'administrative') ? 14 : 18,
+        priority: 3,
+        source: 'nominatim-kigali',
+      });
+    }
+  }
+
+  // Parse Komoot Photon results (filtered to Rwanda bbox / RW)
+  if (photonRes.status === 'fulfilled' && Array.isArray(photonRes.value?.features)) {
+    for (const f of photonRes.value.features) {
+      const [lng, lat] = f.geometry?.coordinates || [];
+      const p = f.properties || {};
+      const inRwanda = p.countrycode === 'RW' || (lat >= -2.95 && lat <= -1.0 && lng >= 28.8 && lng <= 31.0);
+      if (!inRwanda || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const addrParts = [p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.street, p.district, p.city || p.county, p.country].filter(Boolean);
+      const isKigali = (p.city || '').toLowerCase().includes('kigali') || (lat >= -2.08 && lat <= -1.80 && lng >= 29.95 && lng <= 30.25);
+      candidates.push({
+        name: p.name || p.street || query,
+        address: addrParts.join(', ') || 'Rwanda',
+        lat,
+        lng,
+        kind: p.osm_value || p.osm_key || 'place',
+        zoom: ['city', 'town', 'county', 'district'].includes(p.type) ? 13 : (p.type === 'locality' || p.type === 'suburb' ? 15 : 18),
+        priority: isKigali ? 2.5 : 2,
+        source: 'photon',
+      });
+    }
+  }
+
+  // Parse Nominatim country-wide Rwanda results
+  if (nomRes.status === 'fulfilled' && Array.isArray(nomRes.value)) {
+    for (const item of nomRes.value) {
+      const lat = Number(item.lat), lng = Number(item.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const inKigali = (item.display_name || '').toLowerCase().includes('kigali');
+      candidates.push({
+        name: item.name || item.display_name?.split(',')[0] || query,
+        address: item.display_name || 'Rwanda',
+        lat,
+        lng,
+        kind: item.category || item.type || 'place',
+        zoom: (item.category === 'boundary' || item.type === 'administrative') ? 14 : 18,
+        priority: inKigali ? 2.2 : 1.8,
+        source: 'nominatim-rw',
+      });
+    }
+  }
+
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b.priority - a.priority);
+  return candidates[0];
+}
+
+function searchGooglePlacesFallback(query) {
+  return new Promise(resolve => {
+    if (!gmap || !window.google?.maps) {
+      resolve(null);
+      return;
+    }
+    const tryGeo = () => {
+      if (!google.maps.Geocoder) { resolve(null); return; }
+      const geocoder = new google.maps.Geocoder();
+      const q = /\brwanda\b/i.test(query) ? query : `${query}, Kigali, Rwanda`;
+      geocoder.geocode({ address: q }, (results, status) => {
+        if (status === 'OK' && results?.[0]?.geometry?.location) {
+          const r = results[0];
+          resolve({
+            name: r.formatted_address?.split(',')[0] || query,
+            address: r.formatted_address || 'Rwanda',
+            lat: r.geometry.location.lat(),
+            lng: r.geometry.location.lng(),
+            kind: 'place',
+            zoom: 17,
+            source: 'google-geocoder',
+          });
+        } else {
+          resolve(null);
+        }
+      });
+    };
+
+    if (google.maps.places?.PlacesService) {
+      const svc = new google.maps.places.PlacesService(gmap);
+      svc.findPlaceFromQuery(
+        {
+          query: /\brwanda\b/i.test(query) ? query : `${query}, Kigali, Rwanda`,
+          fields: ['name', 'geometry', 'formatted_address'],
+          locationBias: new google.maps.LatLngBounds(
+            new google.maps.LatLng(KIGALI_BOUNDS.south, KIGALI_BOUNDS.west),
+            new google.maps.LatLng(KIGALI_BOUNDS.north, KIGALI_BOUNDS.east)
+          ),
+        },
+        (results, status) => {
+          if (status === google.maps.places.PlacesServiceStatus.OK && results?.[0]?.geometry?.location) {
+            const p = results[0];
+            resolve({
+              name: p.name || query,
+              address: p.formatted_address || 'Kigali, Rwanda',
+              lat: p.geometry.location.lat(),
+              lng: p.geometry.location.lng(),
+              kind: 'place',
+              zoom: 18,
+              source: 'google-places',
+            });
+          } else {
+            tryGeo();
+          }
+        }
+      );
+    } else {
+      tryGeo();
+    }
+  });
+}
+
+/**
+ * Universal Kigali & Rwanda Spatial Search:
+ * Searches curated Kigali buildings/businesses, all 30 Rwanda Districts,
+ * all 416 Rwanda Sectors, 40 Kivu Rural Sectors/Chiefdoms, and live
+ * OpenStreetMap Nominatim + Komoot Photon + Google Places POIs across Rwanda.
+ */
+export async function searchGmPlace(query, opts = {}) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) {
+    setVisitStatus('Type a building, business, sector, district, or area in Rwanda');
+    return { ok: false, error: 'Empty search query' };
+  }
+
+  if (!gmap) {
+    try {
+      await initGoogleMap();
+      showGoogleMap();
+    } catch (err) {
+      setVisitStatus('Google Maps engine not ready', false);
+      return { ok: false, error: err?.message || 'Google Maps not ready' };
+    }
+  }
+
+  setVisitStatus(`Searching "${trimmed}" in Kigali & Rwanda...`, true);
+
+  const applySearchResult = async (result) => {
+    if (!gmap || !result) return result;
+    const pos = { lat: result.lat, lng: result.lng };
+
+    if (isStreetViewVisible() && !opts.openStreetView) {
+      exitGmStreetView();
+    }
+    closeKivuPanel({ manual: false });
+    clearGmSectorHighlight(false);
+
+    if (result.kind === 'district' && result.rawName) {
+      applyDistrictHighlightToGoogleMap(result.rawName);
+    } else {
+      applyDistrictHighlightToGoogleMap('');
+    }
+
+    if (result.paths?.length && result.kind === 'sector') {
+      selectedSectorName = result.rawName || result.name;
+      sectorHighlightPolygon = new google.maps.Polygon({
+        paths: result.paths,
+        strokeColor: '#ffb800',
+        strokeOpacity: 0.95,
+        strokeWeight: 2.8,
+        fillColor: '#ffb800',
+        fillOpacity: 0.16,
+        clickable: true,
+        map: gmap,
+        zIndex: 6,
+      });
+    }
+
+    if (result.bounds && (result.kind === 'district' || result.kind === 'sector' || result.kind === 'kivu')) {
+      gmap.fitBounds(result.bounds, { top: 44, bottom: 48, left: 32, right: 32 });
+    } else {
+      gmap.panTo(pos);
+      gmap.setZoom(result.zoom || 18);
+    }
 
     if (visitMarker) visitMarker.setMap(null);
     visitMarker = new google.maps.Marker({
-      position: loc,
+      position: pos,
       map: gmap,
       icon: createVisitIcon(),
-      title: name || trimmed,
+      title: `${result.name} — ${result.address}`,
       zIndex: 100,
     });
 
-    // Track for state sync
     lastSearchQuery = trimmed;
-    lastSearchLat = typeof loc.lat === 'function' ? loc.lat() : loc.lat;
-    lastSearchLng = typeof loc.lng === 'function' ? loc.lng() : loc.lng;
+    lastSearchLat = result.lat;
+    lastSearchLng = result.lng;
 
-    setVisitStatus(`${name || trimmed}${address ? ' — ' + address : ''}`, false);
-    scheduleStreetViewCheck();
-    syncGmZoomControl();
-    window.__onGmChange?.('gmState', getGmState());
-  };
+    const input = document.getElementById('gVisitInput');
+    if (input) input.value = result.name;
 
-
-  const tryGeocoder = () => {
-    if (!google.maps?.Geocoder) {
-      setVisitStatus(`No results found for "${trimmed}" in Kigali`, false);
-      return;
+    if (opts.open3d && !is3dActive) {
+      await toggleKigali3D();
     }
-    const geocoder = new google.maps.Geocoder();
-    const searchQuery = trimmed.toLowerCase().includes('rwanda') ? trimmed : `${trimmed}, Kigali, Rwanda`;
-    geocoder.geocode({ address: searchQuery }, (results, status) => {
-      if (status === 'OK' && results?.[0]?.geometry?.location) {
-        const place = results[0];
-        applySearchResult(place.geometry.location, place.formatted_address?.split(',')[0] || trimmed, place.formatted_address);
-      } else {
-        setVisitStatus(`No results found for "${trimmed}" in Kigali`, false);
-      }
+    if (is3dActive && Number.isFinite(result.lat) && Number.isFinite(result.lng)) {
+      active3dPreset = '';
+      if (result.kind === 'sector' && result.rawName) highlightKigali3DSector(result.rawName);
+      flyKigali3DTo(result.lat, result.lng, { zoom: 17.4, tilt: 64, heading: 34 });
+      update3dUi(`3D Place: ${result.name}`);
+    }
+
+    setVisitStatus(`${result.name}${result.address ? ' — ' + result.address : ''}`, false, true);
+    if (isSmallViewport()) hideHud(true);
+    syncCoordDisplay({ lat: () => result.lat, lng: () => result.lng });
+    syncGmZoomControl();
+    syncBoundaryZoomStyles();
+    scheduleStreetViewCheck();
+
+    if (opts.openStreetView) {
+      await openGmStreetViewAt(result.lat, result.lng, {
+        lookAtLat: result.lat,
+        lookAtLng: result.lng,
+        label: result.name,
+        fallbackToKct: false,
+      });
+    }
+
+    window.__onGmChange?.('gmState', getGmState());
+    return { ok: true, ...result };
+  };
+
+  // Layer 1: Instant curated Kigali flagship buildings, businesses & areas
+  const lower = trimmed.toLowerCase();
+  const knownMatch = KIGALI_KNOWN_PLACES.find(p =>
+    p.name.toLowerCase() === lower ||
+    p.aliases.some(a => a === lower || lower.includes(a) || (lower.length >= 4 && a.includes(lower))) ||
+    (lower.length >= 5 && p.name.toLowerCase().includes(lower))
+  );
+  if (knownMatch) {
+    return applySearchResult({ ...knownMatch, source: 'kigali-curated' });
+  }
+
+  // Layer 2: All 30 Rwanda Districts + All 416 Rwanda Sectors + Kivu Rural Sectors/Chiefdoms
+  const adminMatch = await searchRwandaAdminPolygons(trimmed);
+  if (adminMatch) {
+    return applySearchResult(adminMatch);
+  }
+
+  // Layer 3: Live OpenStreetMap Nominatim (Rwanda) + Komoot Photon (Kigali-biased) — works for ANY business/building/street/area!
+  const osmMatch = await searchLiveOsmRwanda(trimmed);
+  if (osmMatch) {
+    return applySearchResult(osmMatch);
+  }
+
+  // Layer 4: Google Maps PlacesService / Geocoder fallback
+  const gmMatch = await searchGooglePlacesFallback(trimmed);
+  if (gmMatch) {
+    return applySearchResult(gmMatch);
+  }
+
+  setVisitStatus(`No results found for "${trimmed}" in Kigali or Rwanda`, false);
+  return { ok: false, error: `No results found for "${trimmed}" in Kigali or Rwanda` };
+}
+
+function computeBearingDeg(lat1, lng1, lat2, lng2) {
+  const toRad = d => (d * Math.PI) / 180;
+  const toDeg = r => (r * 180) / Math.PI;
+  const phi1 = toRad(lat1);
+  const phi2 = toRad(lat2);
+  const dLam = toRad(lng2 - lng1);
+  const y = Math.sin(dLam) * Math.cos(phi2);
+  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLam);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function approxDistMeters(lat1, lng1, lat2, lng2) {
+  const dy = (lat2 - lat1) * 110574.3;
+  const dx = (lng2 - lng1) * 111319.49 * Math.cos(((lat1 + lat2) * 0.5 * Math.PI) / 180);
+  return Math.hypot(dx, dy);
+}
+
+function latLngToWorldPx(lat, lng, zoom) {
+  const scale = 256 * Math.pow(2, zoom);
+  const x = ((lng + 180) / 360) * scale;
+  const sinLat = Math.sin((lat * Math.PI) / 180);
+  const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+  return { x, y };
+}
+
+function worldPxToLatLng(wx, wy, zoom) {
+  const scale = 256 * Math.pow(2, zoom);
+  const lng = (wx / scale) * 360 - 180;
+  const n = Math.PI - (2 * Math.PI * wy) / scale;
+  const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  return { lat, lng };
+}
+
+/**
+ * Render a clean, crisp Carto Voyager street mini-map (zero Google billing popups
+ * or watermarks!) with red pin, directional heading cone, zoom, and click-to-jump.
+ */
+function syncSvMinimap() {
+  if (!isStreetViewVisible()) return;
+  const container = document.getElementById('gmSvMinimap');
+  if (!container) return;
+
+  const { lat, lng, heading } = streetViewState;
+  const w = container.clientWidth || (svMinimapExpanded ? 340 : 216);
+  const h = container.clientHeight || (svMinimapExpanded ? 260 : 176);
+  const z = svMinimapZoom;
+
+  const centerPx = latLngToWorldPx(lat, lng, z);
+  const topLeftX = centerPx.x - w * 0.5;
+  const topLeftY = centerPx.y - h * 0.5;
+
+  const startTx = Math.floor(topLeftX / 256);
+  const endTx = Math.floor((topLeftX + w) / 256);
+  const startTy = Math.floor(topLeftY / 256);
+  const endTy = Math.floor((topLeftY + h) / 256);
+
+  const tilesHtml = [];
+  const sub = ['a', 'b', 'c', 'd'];
+  for (let tx = startTx; tx <= endTx; tx++) {
+    for (let ty = startTy; ty <= endTy; ty++) {
+      const left = Math.round(tx * 256 - topLeftX);
+      const top = Math.round(ty * 256 - topLeftY);
+      const s = sub[Math.abs(tx + ty) % sub.length];
+      const url = `https://${s}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${tx}/${ty}@2x.png`;
+      tilesHtml.push(
+        `<img class="gm-sv-mm-tile" src="${url}" alt="" draggable="false" style="left:${left}px;top:${top}px;" />`
+      );
+    }
+  }
+
+  const rot = Math.round(heading || 0) % 360;
+  const pinSvg =
+    `<svg class="gm-sv-mm-pin" width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">` +
+    `<g transform="rotate(${rot} 24 24)">` +
+    `<path d="M24 24 L11 4 A22 22 0 0 1 37 4 Z" fill="#2563eb" fill-opacity="0.34"/>` +
+    `<path d="M24 7 L29 17 L19 17 Z" fill="#f59e0b" stroke="#ffffff" stroke-width="1.3"/>` +
+    `</g>` +
+    `<circle cx="24" cy="24" r="6.5" fill="#ea4335" stroke="#ffffff" stroke-width="2.4"/>` +
+    `</svg>`;
+
+  container.innerHTML = `<div class="gm-sv-mm-tiles">${tilesHtml.join('')}</div>${pinSvg}`;
+
+  if (!svMinimapClickBound) {
+    svMinimapClickBound = true;
+    container.addEventListener('click', e => {
+      const rect = container.getBoundingClientRect();
+      const clickX = e.clientX - rect.left;
+      const clickY = e.clientY - rect.top;
+      const cPx = latLngToWorldPx(streetViewState.lat, streetViewState.lng, svMinimapZoom);
+      const targetWx = cPx.x - rect.width * 0.5 + clickX;
+      const targetWy = cPx.y - rect.height * 0.5 + clickY;
+      const next = worldPxToLatLng(targetWx, targetWy, svMinimapZoom);
+      openGmStreetViewAt(next.lat, next.lng, { maxRadius: 450, label: 'Street View Drop' });
     });
-  };
+  }
+}
 
-  const tryTextSearch = (service) => {
-    service.textSearch(
-      {
-        query: `${trimmed}, Kigali, Rwanda`,
-        location: new google.maps.LatLng(KIGALI.lat, KIGALI.lng),
-        radius: 15000,
-      },
-      (textResults, textStatus) => {
-        if (textStatus === google.maps.places.PlacesServiceStatus.OK && textResults?.[0]?.geometry?.location) {
-          const place = textResults[0];
-          applySearchResult(place.geometry.location, place.name || trimmed, place.formatted_address || 'Kigali, Rwanda');
-        } else {
-          tryGeocoder();
-        }
+export function zoomSvMinimap(delta) {
+  svMinimapZoom = Math.max(13, Math.min(18, svMinimapZoom + (delta > 0 ? 1 : -1)));
+  syncSvMinimap();
+}
+
+export function toggleSvMinimapSize() {
+  const wrap = document.getElementById('gmSvMinimapWrap');
+  const btn = document.getElementById('gmSvMinimapSizeBtn');
+  if (!wrap) return;
+  svMinimapExpanded = !svMinimapExpanded;
+  wrap.classList.toggle('expanded', svMinimapExpanded);
+  if (btn) btn.textContent = svMinimapExpanded ? '⤡' : '⤢';
+  setTimeout(() => syncSvMinimap(), 200);
+}
+
+/**
+ * Open true-color HD 360° Google Street View via Google's official `output=svembed`
+ * (zero inverted colors, zero "For development purposes only" watermark, zero modal popup).
+ * Uses `StreetViewService` with `StreetViewSource.GOOGLE` first to snap arbitrary
+ * 3D / sector clicks to official Google Street View car roads (avoiding rooftop photospheres).
+ */
+export async function openGmStreetViewAt(lat, lng, opts = {}) {
+  let pLat = lat;
+  let pLng = lng;
+  let snappedDesc = '';
+
+  // For arbitrary coordinates (3D skyscraper click, sector button, mini-map click),
+  // snap to the nearest official Google Street View car road via StreetViewService if available.
+  if (!opts.exactRoadCoords && streetViewService && window.google?.maps) {
+    const googleSrc = google.maps.StreetViewSource.GOOGLE || google.maps.StreetViewSource.OUTDOOR;
+    const attempts = opts.maxRadius
+      ? [
+          { radius: 90, source: googleSrc },
+          { radius: opts.maxRadius, source: googleSrc },
+          { radius: opts.maxRadius, source: google.maps.StreetViewSource.OUTDOOR },
+        ]
+      : [
+          { radius: 85, source: googleSrc },
+          { radius: 320, source: googleSrc },
+          { radius: 1200, source: googleSrc },
+          { radius: 1200, source: google.maps.StreetViewSource.OUTDOOR },
+        ];
+
+    const findRoad = idx => new Promise(resolve => {
+      if (idx >= attempts.length) {
+        resolve(null);
+        return;
       }
-    );
+      streetViewService.getPanorama(
+        {
+          location: { lat, lng },
+          radius: attempts[idx].radius,
+          preference: google.maps.StreetViewPreference.NEAREST,
+          source: attempts[idx].source,
+        },
+        (data, status) => {
+          if (status === google.maps.StreetViewStatus.OK && data?.location?.latLng) {
+            resolve(data);
+          } else {
+            resolve(findRoad(idx + 1));
+          }
+        }
+      );
+    });
+
+    updateStreetUi(`Locating Google Street View road near ${opts.label || formatCoord(lat, lng)}...`);
+    const data = await findRoad(0);
+    if (data?.location?.latLng) {
+      pLat = data.location.latLng.lat();
+      pLng = data.location.latLng.lng();
+      snappedDesc = data.location.description || '';
+    } else if (opts.fallbackToKct) {
+      return openGmStreetPreset('kct');
+    }
+  }
+
+  let heading = typeof opts.heading === 'number' ? opts.heading : null;
+  let pitch = typeof opts.pitch === 'number' ? opts.pitch : null;
+
+  if (heading === null && typeof opts.lookAtLat === 'number' && typeof opts.lookAtLng === 'number') {
+    const dist = approxDistMeters(pLat, pLng, opts.lookAtLat, opts.lookAtLng);
+    if (dist > 4) {
+      heading = computeBearingDeg(pLat, pLng, opts.lookAtLat, opts.lookAtLng);
+    }
+    if (pitch === null && opts.buildingHeight) {
+      pitch = Math.min(28, Math.max(8, (Math.atan2(opts.buildingHeight * 0.46, Math.max(22, dist)) * 180) / Math.PI));
+    }
+  }
+  if (heading === null) {
+    const distToClick = approxDistMeters(pLat, pLng, lat, lng);
+    heading = distToClick > 8 ? computeBearingDeg(pLat, pLng, lat, lng) : 120;
+  }
+  if (pitch === null) pitch = 8;
+
+  const displayLabel = opts.label
+    ? (snappedDesc && !opts.label.includes(snappedDesc) ? `${opts.label} · ${snappedDesc}` : opts.label)
+    : (snappedDesc || formatCoord(pLat, pLng));
+
+  streetViewState = {
+    lat: pLat,
+    lng: pLng,
+    heading,
+    pitch,
+    label: displayLabel,
   };
 
-  if (!gmap || !window.google?.maps) {
-    setVisitStatus('Google Maps engine not ready', false);
+  // Ensure JS API's unbilled negative-color panorama stays hidden
+  if (streetPanorama?.getVisible()) {
+    streetPanorama.setVisible(false);
+  }
+
+  const locLbl = document.getElementById('gmSvLocLabel');
+  if (locLbl) locLbl.textContent = displayLabel;
+
+  // In Google `svembed`, cbp=12,<yaw>,,<zoom>,<tilt> where negative tilt looks UP at buildings!
+  const cbpTilt = (-pitch).toFixed(2);
+  const embedUrl =
+    `https://maps.google.com/maps?layer=c&cbll=${pLat.toFixed(7)},${pLng.toFixed(7)}` +
+    `&cbp=12,${heading.toFixed(2)},,0,${cbpTilt}&output=svembed`;
+
+  const iframe = document.getElementById('gmSvIframe');
+  if (iframe) {
+    iframe.src = embedUrl;
+  }
+
+  streetViewActive = true;
+  if (gmap) {
+    gmap.panTo({ lat: pLat, lng: pLng });
+    if ((gmap.getZoom() || 9) < 16) gmap.setZoom(17);
+  }
+  syncCoordDisplay({ lat: () => pLat, lng: () => pLng });
+  syncStreetViewMode();
+  window.__onGmChange?.('gmState', getGmState());
+  return true;
+}
+
+export async function openGmStreetPreset(key) {
+  const preset = STREET_VIEW_PRESETS[key] || STREET_VIEW_PRESETS.kct;
+  activeStreetPreset = STREET_VIEW_PRESETS[key] ? key : 'kct';
+  return openGmStreetViewAt(preset.lat, preset.lng, {
+    lookAtLat: preset.lookAtLat,
+    lookAtLng: preset.lookAtLng,
+    heading: preset.heading,
+    pitch: preset.pitch,
+    exactRoadCoords: preset.exactRoadCoords,
+    label: preset.label,
+  });
+}
+
+export function exitGmStreetView() {
+  streetViewActive = false;
+  if (streetPanorama?.getVisible()) {
+    streetPanorama.setVisible(false);
+  }
+  const iframe = document.getElementById('gmSvIframe');
+  if (iframe) iframe.src = 'about:blank';
+  syncStreetViewMode();
+  window.__onGmChange?.('gmState', getGmState());
+}
+
+export async function toggleGmStreetCoverage() {
+  if (!gmap) {
+    try {
+      await initGoogleMap();
+      showGoogleMap();
+    } catch (_) { return; }
+  }
+  // If user clicks BLUE ROADS while inside 3D Kigali, switch smoothly to 2D satellite at Z15 over current 3D center so blue lines are visible & clickable!
+  if (is3dActive) {
+    const c = getKigali3DCenter();
+    await toggleKigali3D();
+    if (c && gmap) {
+      gmap.panTo(c);
+      gmap.setZoom(15);
+    }
+    streetCoverageOn = false; // so toggle below turns it ON
+  }
+
+  streetCoverageOn = !streetCoverageOn;
+  if (!streetCoverageLayer) {
+    streetCoverageLayer = new google.maps.StreetViewCoverageLayer();
+  }
+  streetCoverageLayer.setMap(streetCoverageOn ? gmap : null);
+  if (streetCoverageOn && gmap && (gmap.getZoom() || 9) < 13) {
+    gmap.panTo(KIGALI);
+    gmap.setZoom(14);
+    syncGmZoomControl();
+  }
+  updateStreetUi();
+}
+
+export async function toggleGmStreetView() {
+  if (isStreetViewVisible()) {
+    exitGmStreetView();
     return;
   }
 
-  if (google.maps.places?.PlacesService) {
-    const service = new google.maps.places.PlacesService(gmap);
-    service.findPlaceFromQuery(
-      {
-        query: `${trimmed}, Kigali, Rwanda`,
-        fields: ['name', 'geometry', 'formatted_address'],
-        locationBias: new google.maps.LatLngBounds(
-          new google.maps.LatLng(KIGALI_BOUNDS.south, KIGALI_BOUNDS.west),
-          new google.maps.LatLng(KIGALI_BOUNDS.north, KIGALI_BOUNDS.east)
-        ),
-      },
-      (results, status) => {
-        if (status === google.maps.places.PlacesServiceStatus.OK && results?.[0]?.geometry?.location) {
-          const place = results[0];
-          applySearchResult(place.geometry.location, place.name || trimmed, place.formatted_address || 'Kigali, Rwanda');
-        } else {
-          tryTextSearch(service);
-        }
-      }
-    );
-  } else {
-    tryGeocoder();
+  if (!gmap) {
+    try {
+      await initGoogleMap();
+      showGoogleMap();
+    } catch (_) {
+      // Even if JS API fails, true-color svembed works immediately!
+      await openGmStreetPreset('kct');
+      return;
+    }
   }
+
+  // 1. If in 3D Kigali mode, drop into Street View right at the current 3D camera center!
+  if (is3dActive) {
+    const c3d = getKigali3DCenter();
+    if (c3d) {
+      await openGmStreetViewAt(c3d.lat, c3d.lng, {
+        label: selectedSectorName ? `${selectedSectorName} Sector` : 'Kigali 3D View',
+        fallbackToKct: true,
+      });
+      return;
+    }
+  }
+
+  // 2. If zoomed onto Kigali City Tower (e.g., via VISIT KIGALI), open the exact KN 2 St KCT Street View!
+  if (
+    Number.isFinite(lastSearchLat) &&
+    Number.isFinite(lastSearchLng) &&
+    approxDistMeters(lastSearchLat, lastSearchLng, KIGALI_CITY_TOWER.lat, KIGALI_CITY_TOWER.lng) < 120
+  ) {
+    await openGmStreetPreset('kct');
+    return;
+  }
+
+  // 3. Otherwise search around last searched place, active sector, or zoomed map center
+  if (Number.isFinite(lastSearchLat) && Number.isFinite(lastSearchLng)) {
+    await openGmStreetViewAt(lastSearchLat, lastSearchLng, {
+      label: lastSearchQuery || 'Searched Location',
+      fallbackToKct: true,
+    });
+    return;
+  }
+
+  const zoom = gmap?.getZoom() || 9;
+  const center = gmap?.getCenter();
+  if (zoom >= 13 && center) {
+    await openGmStreetViewAt(center.lat(), center.lng(), {
+      label: selectedSectorName || selectedDistrictName || 'Viewport Center',
+      fallbackToKct: true,
+    });
+    return;
+  }
+
+  // Default signature Kigali Street View: Kigali City Tower · 8 KN 2 St!
+  await openGmStreetPreset('kct');
 }
 
-export function toggleGmStreetView() {
-  if (!streetPanorama || !gmap) return;
-  const currentlyVisible = streetPanorama.getVisible();
-  if (currentlyVisible) {
-    streetPanorama.setVisible(false);
-  } else if (streetCandidate?.latLng) {
-    streetPanorama.setPosition(streetCandidate.latLng);
-    streetPanorama.setVisible(true);
-  }
-  syncStreetViewMode();
-  updateStreetUi();
-  window.__onGmChange?.('gmState', getGmState());
-}
+window.openGmStreetViewAt = openGmStreetViewAt;
+window.openGmStreetPreset = openGmStreetPreset;
+window.toggleGmStreetCoverage = toggleGmStreetCoverage;
+window.exitGmStreetView = exitGmStreetView;
+window.toggleSvMinimapSize = toggleSvMinimapSize;
+window.zoomSvMinimap = zoomSvMinimap;
 
 export function updateGmMarkers(activeEvents, day) {
   activeMarkerState = { activeEvents, day };
@@ -1644,7 +2767,7 @@ export function showGoogleMap() {
   if (container) container.style.display = 'block';
   if (gmap && window.google?.maps) {
     google.maps.event.trigger(gmap, 'resize');
-    setBoundaryOverlaysVisible(!streetPanorama?.getVisible());
+    setBoundaryOverlaysVisible(!isStreetViewVisible());
     if (gmInitialFitPending && !selectedDistrictName && !selectedSectorName) {
       gmInitialFitPending = false;
       fitGmToRegion();
@@ -1652,13 +2775,38 @@ export function showGoogleMap() {
     syncBoundaryZoomStyles();
   }
   updateVisitUi();
+  update3dUi();
   updateStreetUi();
   syncGmZoomControl();
+  syncMobileHudToggleBtn();
 }
 
 export function hideGoogleMap() {
   clearGmSectorHighlight();
   closeKivuPanel({ manual: false });
+  returnTo3dAfterStreetView = false;
+  streetViewActive = false;
+  const iframe = document.getElementById('gmSvIframe');
+  if (iframe) iframe.src = 'about:blank';
+  const iframeWrap = document.getElementById('gmSvIframeWrap');
+  if (iframeWrap) iframeWrap.style.display = 'none';
+  if (streetPanorama?.getVisible()) {
+    streetPanorama.setVisible(false);
+  }
+  if (streetCoverageLayer) {
+    streetCoverageLayer.setMap(null);
+    streetCoverageOn = false;
+  }
+  document.getElementById('gmSvExitBar')?.style && (document.getElementById('gmSvExitBar').style.display = 'none');
+  document.getElementById('gmSvMinimapWrap')?.style && (document.getElementById('gmSvMinimapWrap').style.display = 'none');
+  document.getElementById('hdrStreetBtn')?.classList.remove('on');
+  if (is3dActive) {
+    is3dActive = false;
+    stopKigali3DOrbit();
+  }
+  set3dSituationPanelHidden(false);
+  const container3d = document.getElementById('gMap3dContainer');
+  if (container3d) container3d.style.display = 'none';
   const container = document.getElementById('gMapContainer');
   if (container) container.style.display = 'none';
   const wrap = document.getElementById('mapWrap');
@@ -1735,13 +2883,37 @@ export async function initGoogleMap() {
 
   streetViewService = new google.maps.StreetViewService();
   streetPanorama = gmap.getStreetView();
-  streetPanorama.addListener('position_changed', () => {
-    syncCoordDisplay(streetPanorama.getPosition());
+  streetPanorama.setOptions({
+    addressControl: true,
+    addressControlOptions: {
+      position: google.maps.ControlPosition.TOP_LEFT,
+    },
+    linksControl: true,
+    panControl: true,
+    zoomControl: true,
+    enableCloseButton: true,
+    fullscreenControl: false,
+    motionTracking: false,
+    motionTrackingControl: false,
+    showRoadLabels: true,
   });
+
+  streetPanorama.addListener('position_changed', () => {
+    const pos = streetPanorama.getPosition();
+    syncCoordDisplay(pos);
+  });
+
   // Single visible_changed listener: sync UI and broadcast to TV
   streetPanorama.addListener('visible_changed', () => {
     syncStreetViewMode();
     window.__onGmChange?.('gmState', getGmState());
+  });
+
+  // When BLUE ROADS Street View coverage layer is toggled ON, clicking any street on 2D map drops right into 360° Street View!
+  gmap.addListener('click', e => {
+    if (streetCoverageOn && e?.latLng && !isStreetViewVisible()) {
+      openGmStreetViewAt(e.latLng.lat(), e.latLng.lng(), { maxRadius: 350 });
+    }
   });
 
   gmap.addListener('center_changed', () => {
@@ -1762,7 +2934,7 @@ export async function initGoogleMap() {
   });
 
   gmap.addListener('mousemove', e => {
-    if (!streetPanorama?.getVisible()) {
+    if (!isStreetViewVisible()) {
       syncCoordDisplay(e.latLng);
     }
     // Reset HUD auto-dismiss whenever user interacts with the map

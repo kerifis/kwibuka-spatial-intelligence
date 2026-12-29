@@ -82,6 +82,7 @@
       <button class="fbtn" id="sectBtn" onclick="toggleSectorPanel()" title="Kigali 35 Sectors (Imirenge)">SECT</button>
       <button class="fbtn" data-m="nvg" onclick="setMode('nvg')">NVG</button>
       <button class="fbtn" data-m="crt" onclick="setMode('crt')">CRT</button>
+      <button class="fbtn" id="hdrStreetBtn" onclick="window.openStreetViewQuick()" title="Google Street View 360° (Kigali & Rwanda)">STREET</button>
       <button class="fbtn" data-m="flir" onclick="setMode('flir')">FLIR</button>
     </div>
     <div class="hdr-toggles">
@@ -111,6 +112,8 @@
     <div class="loading" id="ldg">INITIALIZING SPATIAL ENGINE</div>
     <svg id="mSvg"></svg>
     <div id="gMapContainer"></div>
+    <div id="gMap3dContainer"></div>
+    <button type="button" class="mob-hud-toggle-btn" id="mobHudToggleBtn" onclick="window.toggleMobileGmHud()" title="Search Kigali, 3D & Street View" style="display:none">🔍</button>
     <div class="gm-crt-hud" id="gmCrtHud">
       <button class="gm-hud-close" id="gmHudClose" onclick="window.closeGmHud()" title="Dismiss">✕</button>
       <div class="gm-visit-shell" id="gVisitShell">
@@ -123,12 +126,70 @@
         </form>
         <div class="gm-visit-note" id="gVisitNote">Search landmarks, memorials, hotels, and public places.</div>
       </div>
-      <div class="gm-street-shell" id="gStreetShell">
-        <button class="gm-street-btn" id="gStreetBtn" onclick="toggleStreetView()" type="button" disabled>
-          STREET VIEW
-        </button>
-        <div class="gm-street-note" id="gStreetNote">Zoom further in to check nearby Street View coverage.</div>
+      <div class="gm-3d-shell" id="g3dShell">
+        <div class="gm-3d-btn-row">
+          <button class="gm-3d-btn" id="g3dBtn" onclick="window.toggleKigali3D()" type="button">
+            ▲ 3D KIGALI
+          </button>
+          <button class="gm-3d-orbit-btn" id="g3dBaseBtn" onclick="window.toggleKigali3DBase()" type="button" style="display:none" title="Switch Dark Vector / Satellite base">
+            SATELLITE
+          </button>
+          <button class="gm-3d-orbit-btn" id="g3dOrbitBtn" onclick="window.orbitKigali3D()" type="button" style="display:none" title="360° skyline orbit">
+            ↻ ORBIT
+          </button>
+        </div>
+        <div class="gm-3d-presets" id="g3dPresets" style="display:none">
+          <button type="button" class="gm-3d-preset active" data-3d-preset="cbd" onclick="window.flyKigali3DPreset('cbd')">CBD / KCT</button>
+          <button type="button" class="gm-3d-preset" data-3d-preset="kiyovu" onclick="window.flyKigali3DPreset('kiyovu')">KIYOVU</button>
+          <button type="button" class="gm-3d-preset" data-3d-preset="muhima" onclick="window.flyKigali3DPreset('muhima')">MUHIMA</button>
+          <button type="button" class="gm-3d-preset" data-3d-preset="nyamirambo" onclick="window.flyKigali3DPreset('nyamirambo')">NYAMIRAMBO</button>
+          <button type="button" class="gm-3d-preset" data-3d-preset="kcc" onclick="window.flyKigali3DPreset('kcc')">KCC</button>
+        </div>
+        <div class="gm-3d-note" id="g3dNote" style="display:none">Google Map Tiles API · Photorealistic 3D Tiles · Shift+Drag to tilt & rotate</div>
       </div>
+      <div class="gm-street-shell" id="gStreetShell">
+        <div class="gm-street-btn-row">
+          <button class="gm-street-btn" id="gStreetBtn" onclick="toggleStreetView()" type="button">
+            🚶 STREET VIEW
+          </button>
+          <button class="gm-street-cov-btn" id="gStreetCoverageBtn" onclick="window.toggleGmStreetCoverage()" type="button" title="Show Google Street View blue road lines & click any road">
+            BLUE ROADS
+          </button>
+        </div>
+        <div class="gm-street-presets" id="gStreetPresets">
+          <button type="button" class="gm-street-preset" data-sv-preset="kct" onclick="window.openGmStreetPreset('kct')" title="Kigali City Tower · 8 KN 2 St">KCT / KN 2 ST</button>
+          <button type="button" class="gm-street-preset" data-sv-preset="bk" onclick="window.openGmStreetPreset('bk')" title="Bank of Kigali HQ · KN 4 Ave">BK / CBD</button>
+          <button type="button" class="gm-street-preset" data-sv-preset="kcc" onclick="window.openGmStreetPreset('kcc')" title="Kigali Convention Centre · KG 2 Roundabout">KCC</button>
+          <button type="button" class="gm-street-preset" data-sv-preset="memorial" onclick="window.openGmStreetPreset('memorial')" title="Kigali Genocide Memorial · Gisozi">MEMORIAL</button>
+          <button type="button" class="gm-street-preset" data-sv-preset="nyamirambo" onclick="window.openGmStreetPreset('nyamirambo')" title="Nyamirambo · KN 2 Ave">NYAMIRAMBO</button>
+        </div>
+        <div class="gm-street-note" id="gStreetNote">Click 🚶 STREET VIEW, any 3D tower 🚶 badge, or a preset above.</div>
+      </div>
+    </div>
+    <!-- True-Color HD Google Street View 360° Embed, Top-Right Bar & Clean Tile Mini-Map -->
+    <div class="gm-sv-iframe-wrap" id="gmSvIframeWrap" style="display:none">
+      <iframe id="gmSvIframe" title="Google Street View 360°" allowfullscreen loading="eager" referrerpolicy="no-referrer-when-downgrade"></iframe>
+    </div>
+    <div class="gm-sv-exit-bar" id="gmSvExitBar" style="display:none">
+      <span class="gm-sv-badge">● STREET VIEW</span>
+      <span class="gm-sv-loc" id="gmSvLocLabel">Kigali City Tower · 8 KN 2 St</span>
+      <div class="gm-sv-hop-row">
+        <button type="button" class="gm-sv-hop-btn" data-sv-hop="kct" onclick="window.openGmStreetPreset('kct')" title="Kigali City Tower · 8 KN 2 St">KCT</button>
+        <button type="button" class="gm-sv-hop-btn" data-sv-hop="bk" onclick="window.openGmStreetPreset('bk')" title="Bank of Kigali HQ · KN 4 Ave">BK</button>
+        <button type="button" class="gm-sv-hop-btn" data-sv-hop="kcc" onclick="window.openGmStreetPreset('kcc')" title="Kigali Convention Centre">KCC</button>
+        <button type="button" class="gm-sv-hop-btn" data-sv-hop="memorial" onclick="window.openGmStreetPreset('memorial')" title="Kigali Genocide Memorial">MEMORIAL</button>
+        <button type="button" class="gm-sv-hop-btn" data-sv-hop="nyamirambo" onclick="window.openGmStreetPreset('nyamirambo')" title="Nyamirambo · KN 2 Ave">NYAMIRAMBO</button>
+      </div>
+      <button type="button" class="gm-sv-exit-btn" id="gmSvExitBtn" onclick="window.exitGmStreetView()">✕ EXIT STREET VIEW</button>
+    </div>
+    <div class="gm-sv-minimap-wrap" id="gmSvMinimapWrap" style="display:none">
+      <div class="gm-sv-minimap" id="gmSvMinimap" title="Click anywhere on the map to move Street View"></div>
+      <div class="gm-sv-mm-controls">
+        <button type="button" class="gm-sv-mm-btn" id="gmSvMinimapSizeBtn" onclick="window.toggleSvMinimapSize()" title="Expand / collapse mini-map">⤢</button>
+        <button type="button" class="gm-sv-mm-btn" onclick="window.zoomSvMinimap(1)" title="Zoom in mini-map">+</button>
+        <button type="button" class="gm-sv-mm-btn" onclick="window.zoomSvMinimap(-1)" title="Zoom out mini-map">−</button>
+      </div>
+      <div class="gm-sv-mm-hint">Click any street to jump</div>
     </div>
     <!-- HIST-mode documented family cohort panel -->
     <div class="hist-dist-panel" id="histDistPanel">
@@ -238,6 +299,7 @@
       <div class="sip-footer">
         <button class="sip-action-btn" onclick="window.zoomToCurrentSector()">⌖ ZOOM TO SECTOR</button>
         <button class="sip-action-btn sip-crt-btn" onclick="window.zoomToSectorSatellite()" style="margin-top:4px;border-color:rgba(0,255,136,0.4);color:#00ff88;background:rgba(0,255,136,0.06)">🛰️ SATELLITE VIEW (Z15)</button>
+        <button class="sip-action-btn sip-sv-btn" onclick="window.openSectorStreetView()" style="margin-top:4px;border-color:rgba(56,189,248,0.5);color:#7dd3fc;background:rgba(37,99,235,0.14)">🚶 GOOGLE STREET VIEW</button>
       </div>
     </div>
   </div>
@@ -385,7 +447,7 @@
       <button class="sbtn" data-s="8" onclick="setSpd(8)">8x</button>
       <div style="flex:1"></div>
       <button class="visit-kigali-btn" id="visitKigaliBtn" onclick="openVisitKigali()" aria-pressed="false">VISIT KIGALI</button>
-      <div style="font-size:8px;color:var(--tx3);letter-spacing:2px;margin-left:12px">APRIL 6 — JULY 15, 1994 // SIGMOID MODEL // 133 MEMORIAL SITES WITH TESTIMONY</div>
+      <div class="tbar-sub" style="font-size:8px;color:var(--tx3);letter-spacing:2px;margin-left:12px">APRIL 6 — JULY 15, 1994 // SIGMOID MODEL // 133 MEMORIAL SITES WITH TESTIMONY</div>
     </div>
     <div class="ttrack" id="tTrack">
       <div class="tbg"></div>

@@ -12,6 +12,7 @@ import {
   resolveVoiceModel,
   serializeCostLimits,
 } from './voiceCost.js';
+import { parseVoiceIntent } from './voiceIntentParser.js';
 
 const CONFIG_URL = '/api/gemini/config';
 const GEMINI_WS_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent';
@@ -125,16 +126,47 @@ export const GEMINI_FUNCTION_DECLARATIONS = [
   },
   {
     name: 'search_place',
-    description: 'Search for a landmark, memorial, hotel, or location in Kigali within CRT satellite mode.',
+    description: 'Search for ANY area, neighborhood, street, sector (all 416 in Rwanda), district (all 30), building, landmark, hotel, bank, hospital, restaurant, market, school, university, office, or business in Kigali and across Rwanda (e.g. "Kigali City Tower", "Bank of Kigali", "CHIC Complex", "Marriott Hotel", "Question Coffee", "King Faisal Hospital", "Kimironko Market", "Kiyovu", "Nyarutarama", "KN 2 St", "Nyamata", "Gisenyi").',
     parameters: {
       type: 'OBJECT',
       properties: {
         query: {
           type: 'STRING',
-          description: 'Name of the location or landmark to search.',
+          description: 'Name or address of the area, sector, district, building, landmark, or business in Kigali or Rwanda.',
         },
       },
       required: ['query'],
+    },
+  },
+  {
+    name: 'open_street_view',
+    description: 'Open true-color 360° Google Street View at a specific building, business, street, sector, or area in Kigali or Rwanda (e.g. "Kigali City Tower", "Bank of Kigali", "Kigali Convention Centre", "Nyamirambo").',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: {
+          type: 'STRING',
+          description: 'Optional building, street, business, or area to open in 360° Google Street View.',
+        },
+      },
+    },
+  },
+  {
+    name: 'toggle_3d_kigali',
+    description: 'Enter or exit 3D Kigali mode (Photorealistic 3D Tiles & 9,500 3D buildings), optionally flying straight to a specific Kigali building or neighborhood in 3D.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: {
+          type: 'STRING',
+          enum: ['enter', 'exit'],
+          description: 'Enter or exit 3D Kigali.',
+        },
+        query: {
+          type: 'STRING',
+          description: 'Optional Kigali building, landmark, or neighborhood to fly to in 3D.',
+        },
+      },
     },
   },
   {
@@ -591,6 +623,11 @@ export class KwibukVoiceController {
     this.status = 'idle';
     this.startEpoch = 0;
     this.apiKey = null;
+    this.activeEngine = null; // 'gemini' | 'speech'
+    this.geminiSetupComplete = false;
+    this.speechRecognition = null;
+    this.speechRestartTimer = null;
+    this.lastSpokenTranscript = '';
   }
 
   isActive() {
@@ -635,15 +672,14 @@ export class KwibukVoiceController {
     this.spaceKeyHeld = spaceKeyHeld;
 
     const epoch = ++this.startEpoch;
-    this.setStatus('connecting', 'Connecting to Google Gemini');
+    this.geminiSetupComplete = false;
+    this.activeEngine = null;
+    this.setStatus('connecting', 'Connecting to Google AI Voice');
 
     try {
       this.apiKey = await this.fetchApiKey();
-      if (!this.apiKey) {
-        throw new Error('GEMINI_API_KEY is not set. Add it to .env or localStorage to enable Gemini Voice.');
-      }
 
-      // Initialize Mic Capture
+      // Initialize Mic Capture (powers both Gemini Live & the real-time visualizer in Speech mode)
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
@@ -666,43 +702,63 @@ export class KwibukVoiceController {
       this.visualizerOutputAnalyser.fftSize = 64;
       this.visualizerOutputAnalyser.smoothingTimeConstant = 0.72;
 
-      // Start Visualizer Loop
+      // Start Visualizer Loop & mic analyser immediately
+      this.startMicVisualizerOnly();
       this.startVisualizerLoop();
 
-      // Connect WebSocket to Gemini Live API
+      // If no Gemini key is set, jump directly into Google Web Speech Voice Engine!
+      if (!this.apiKey) {
+        this.startWebSpeechFallback(epoch, 'No Gemini key — using Google Speech');
+        return;
+      }
+
+      // Try Gemini Live WebSocket first; if key returns 403/denied before setupComplete,
+      // automatically fall back to Chrome's built-in Google Speech Recognition engine!
       const wsUrl = `${GEMINI_WS_URL}?key=${encodeURIComponent(this.apiKey)}`;
       this.ws = new WebSocket(wsUrl);
+      this.activeEngine = 'gemini';
+
+      const fallbackGuard = setTimeout(() => {
+        if (epoch === this.startEpoch && this.activeEngine === 'gemini' && !this.geminiSetupComplete) {
+          this.switchToWebSpeechFromGemini(epoch, 'Gemini Live unavailable — Google Speech active');
+        }
+      }, 3500);
 
       this.ws.onopen = () => {
         if (epoch !== this.startEpoch) return;
         try {
           this.sendSetupMessage();
           this.startMicStreaming();
-          const detail = this.pushToTalkMode
-            ? (this.pushToTalkKeyHeld ? 'Release Space to send' : 'Hold Space to talk')
-            : 'Ask or command';
-          this.setStatus('listening', detail);
         } catch (e) {
-          console.error('[Gemini Voice Init Error]', e);
-          this.reportError('Gemini Voice Init', e);
+          clearTimeout(fallbackGuard);
+          console.warn('[Gemini Voice Init Fallback]', e);
+          this.switchToWebSpeechFromGemini(epoch, 'Google Speech active');
         }
       };
 
       this.ws.onmessage = async (event) => {
         if (epoch !== this.startEpoch) return;
         await this.handleGeminiMessage(event.data);
+        if (this.geminiSetupComplete) clearTimeout(fallbackGuard);
       };
 
       this.ws.onerror = (err) => {
-        console.error('[Gemini Voice WebSocket Error]', err);
-        if (epoch === this.startEpoch) {
-          this.reportError('Google Gemini Live API', new Error('Connection error. Check API key.'));
+        console.warn('[Gemini Voice WebSocket Error — falling back to Google Speech]', err);
+        clearTimeout(fallbackGuard);
+        if (epoch === this.startEpoch && !this.geminiSetupComplete) {
+          this.switchToWebSpeechFromGemini(epoch, 'Google Speech active');
         }
       };
 
       this.ws.onclose = (ev) => {
+        clearTimeout(fallbackGuard);
         console.log('[Gemini Voice WebSocket Closed]', ev.code, ev.reason);
-        if (epoch === this.startEpoch && this.status !== 'idle' && this.status !== 'error') {
+        if (epoch !== this.startEpoch) return;
+        if (!this.geminiSetupComplete && this.activeEngine === 'gemini') {
+          this.switchToWebSpeechFromGemini(epoch, 'Google Speech active');
+          return;
+        }
+        if (this.activeEngine === 'gemini' && this.status !== 'idle' && this.status !== 'error') {
           this.setStatus('idle', 'Voice off');
           this.stop();
         }
@@ -711,8 +767,144 @@ export class KwibukVoiceController {
     } catch (error) {
       if (epoch === this.startEpoch) {
         this.stop({ preserveStatus: true });
-        this.reportError('Gemini Voice', error);
+        this.reportError('Google AI Voice', error);
       }
+    }
+  }
+
+  startMicVisualizerOnly() {
+    if (!this.mediaStream || this.audioInputContext) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    this.audioInputContext = new AudioCtx();
+    const source = this.audioInputContext.createMediaStreamSource(this.mediaStream);
+    this.visualizerAnalyser = this.audioInputContext.createAnalyser();
+    this.visualizerAnalyser.fftSize = 64;
+    this.visualizerAnalyser.smoothingTimeConstant = 0.72;
+    source.connect(this.visualizerAnalyser);
+  }
+
+  switchToWebSpeechFromGemini(epoch, reason) {
+    if (epoch !== this.startEpoch || this.activeEngine === 'speech') return;
+    if (this.audioProcessorNode) {
+      try { this.audioProcessorNode.disconnect(); } catch { /* no-op */ }
+      this.audioProcessorNode = null;
+    }
+    if (this.ws) {
+      try { this.ws.close(); } catch { /* no-op */ }
+      this.ws = null;
+    }
+    this.startWebSpeechFallback(epoch, reason);
+  }
+
+  speakConfirmation(text) {
+    if (!text || typeof window === 'undefined' || !window.speechSynthesis) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-US';
+      u.rate = 1.06;
+      u.onstart = () => {
+        this.visualizerSpeaker = 'ai';
+        if (this.ui?.root) this.ui.root.dataset.speaker = 'ai';
+      };
+      u.onend = () => {
+        this.visualizerSpeaker = 'idle';
+        if (this.ui?.root) this.ui.root.dataset.speaker = 'idle';
+      };
+      window.speechSynthesis.speak(u);
+    } catch { /* best effort */ }
+  }
+
+  startWebSpeechFallback(epoch, banner) {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      this.stop({ preserveStatus: true });
+      this.reportError('Google AI Voice', new Error('Enable Gemini API key or use Chrome/Edge for Google Web Speech voice search.'));
+      return;
+    }
+
+    this.activeEngine = 'speech';
+    if (this.ui?.tierButton) this.ui.tierButton.textContent = 'SPEECH';
+    this.setStatus('listening', banner || 'Say any Kigali / Rwanda place...');
+
+    const recognition = new SpeechRec();
+    recognition.lang = 'en-US';
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    this.speechRecognition = recognition;
+
+    recognition.onresult = async (event) => {
+      if (epoch !== this.startEpoch || this.activeEngine !== 'speech') return;
+      let interim = '';
+      let finalText = '';
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const chunk = event.results[i][0]?.transcript || '';
+        if (event.results[i].isFinal) finalText += chunk;
+        else interim += chunk;
+      }
+
+      if (interim.trim()) {
+        this.visualizerSpeaker = 'user';
+        if (this.ui?.root) this.ui.root.dataset.speaker = 'user';
+        if (this.ui?.detail) this.ui.detail.textContent = `"${interim.trim()}"`;
+      }
+
+      const cleanFinal = finalText.trim();
+      if (!cleanFinal || cleanFinal === this.lastSpokenTranscript) return;
+      this.lastSpokenTranscript = cleanFinal;
+      setTimeout(() => { if (this.lastSpokenTranscript === cleanFinal) this.lastSpokenTranscript = ''; }, 2500);
+
+      const intent = parseVoiceIntent(cleanFinal);
+      if (!intent) return;
+
+      this.setStatus('executing', `${cleanFinal}`);
+      let res;
+      try {
+        res = await this.runner(intent.name, intent.args);
+      } catch (e) {
+        res = { ok: false, error: e?.message || 'Command failed' };
+      }
+
+      if (epoch !== this.startEpoch) return;
+
+      let reply = '';
+      if (res?.ok) {
+        if (res.name && res.address) reply = `Showing ${res.name}`;
+        else if (res.sector) reply = `Focusing on ${res.sector} sector`;
+        else if (res.district) reply = `Focusing on ${res.district} district`;
+        else if (res.status) reply = res.status;
+        else reply = `Done: ${intent.name.replace(/_/g, ' ')}`;
+        this.setStatus('listening', reply);
+      } else {
+        reply = res?.error || `Could not find ${cleanFinal}`;
+        this.setStatus('listening', reply);
+      }
+      this.speakConfirmation(reply);
+    };
+
+    recognition.onerror = (ev) => {
+      if (epoch !== this.startEpoch) return;
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        this.stop({ preserveStatus: true });
+        this.reportError('Microphone', new Error('Microphone permission denied. Allow mic access in Chrome.'));
+      }
+    };
+
+    recognition.onend = () => {
+      if (epoch !== this.startEpoch || this.activeEngine !== 'speech' || !this.isActive()) return;
+      clearTimeout(this.speechRestartTimer);
+      this.speechRestartTimer = setTimeout(() => {
+        if (epoch === this.startEpoch && this.activeEngine === 'speech' && this.isActive()) {
+          try { recognition.start(); } catch { /* ignore already started */ }
+        }
+      }, 250);
+    };
+
+    try {
+      recognition.start();
+    } catch (e) {
+      console.warn('[Web Speech start error]', e);
     }
   }
 
@@ -744,7 +936,7 @@ export class KwibukVoiceController {
                 '1. TIMELINE & PLAYBACK: set_timeline_day (day 0 to 102), play_timeline (play/pause), set_timeline_speed (0.5x, 1x, 2x, 4x, 8x).',
                 '2. DISPLAY MODES: set_display_mode (Standard "std", Night Vision "nvg", CRT Satellite "crt", Thermal "flir").',
                 '3. MAP ZOOM: zoom_map (zoom in, zoom out, or set zoom level).',
-                '4. VISIT KIGALI & CRT SEARCH: visit_kigali (opens satellite explorer) and search_place (searches Kigali landmarks, memorials, hotels in CRT mode), toggle_street_view (360 Google Street View panorama).',
+                '4. UNIVERSAL KIGALI & RWANDA SEARCH: visit_kigali (zooms to Kigali City Tower), search_place (searches EVERY area, neighborhood, street, sector among all 416 in Rwanda, district among all 30, building, hotel, bank, hospital, restaurant, market, university, or business in Kigali and Rwanda), open_street_view (360° Google Street View at any place), toggle_3d_kigali (3D Kigali skyline and buildings).',
                 '5. DISTRICTS: focus_district (focuses on any of Rwanda\'s 30 districts with heatmap pulse) and clear_district_highlight.',
                 '5b. SECTORS: focus_sector (zooms into a specific sector/imirenge within Kigali or Musanze — e.g. Gisozi, Nyamirambo, Kimihurura, Kinigi, Kimironko, Kanombe, Remera, Nyange) and clear_sector_highlight.',
                 '6. TABS & MENUS: navigate_tab (opens testimonies / 100 Voices, podcast, memory keepers, rwanda tech, district index, historical families panel, AI synthesis briefing, stats overview panel, or 3D virtual museum with rooms origins/preparation/hundredDays/testimonies).',
@@ -771,16 +963,11 @@ export class KwibukVoiceController {
 
   startMicStreaming() {
     if (!this.mediaStream) return;
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    this.audioInputContext = new AudioCtx();
+    if (!this.audioInputContext) {
+      this.startMicVisualizerOnly();
+    }
     const source = this.audioInputContext.createMediaStreamSource(this.mediaStream);
     const sampleRate = this.audioInputContext.sampleRate;
-
-    // Create Mic Visualizer Analyser inside the SAME audioInputContext
-    this.visualizerAnalyser = this.audioInputContext.createAnalyser();
-    this.visualizerAnalyser.fftSize = 64;
-    this.visualizerAnalyser.smoothingTimeConstant = 0.72;
-    source.connect(this.visualizerAnalyser);
 
     // ScriptProcessor for PCM audio chunking
     const processor = this.audioInputContext.createScriptProcessor(2048, 1, 1);
@@ -832,6 +1019,11 @@ export class KwibukVoiceController {
 
     if (msg.setupComplete) {
       console.log('[Gemini Live Session Ready]');
+      this.geminiSetupComplete = true;
+      const detail = this.pushToTalkMode
+        ? (this.pushToTalkKeyHeld ? 'Release Space to send' : 'Hold Space to talk')
+        : 'Ask or search Kigali/Rwanda';
+      this.setStatus('listening', detail);
       return;
     }
 
@@ -992,6 +1184,17 @@ export class KwibukVoiceController {
   stop(options = {}) {
     const { removeUi = false, preserveStatus = false } = options;
     this.startEpoch++;
+    this.activeEngine = null;
+    this.geminiSetupComplete = false;
+    clearTimeout(this.speechRestartTimer);
+    if (this.speechRecognition) {
+      try {
+        this.speechRecognition.onend = null;
+        this.speechRecognition.stop();
+      } catch { /* no-op */ }
+      this.speechRecognition = null;
+    }
+    try { window.speechSynthesis?.cancel(); } catch { /* no-op */ }
     this.clearAudioQueue();
     this.stopVisualizer();
 

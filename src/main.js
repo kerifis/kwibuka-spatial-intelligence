@@ -27,7 +27,7 @@ import {
 import { setMode, currentMode } from './filters.js';
 import {
   initGoogleMap, showGoogleMap, hideGoogleMap, showGoogleMapError,
-  updateGmMarkers, searchGmPlace, focusGmDistrict, focusGmSector, clearGmSectorHighlight,
+  updateGmMarkers, searchGmPlace, focusGmKigaliCityTower, focusGmDistrict, focusGmSector, clearGmSectorHighlight,
   clearGmDistrictHighlight, highlightGmProvince, resetGmView, buildKivuPanelTable, closeKivuPanel,
   toggleGmStreetView, isGmReady, setGmZoom, zoomGmIn, zoomGmOut, getGmState, applyGmState
 } from './googlemap.js';
@@ -196,9 +196,43 @@ window.switchSectorDistrict = (dist) => {
   }
 };
 
+const isSmallScreen = () => window.innerWidth <= 900;
+
+function collapseOverlaysForSmallScreen() {
+  if (!isSmallScreen()) return;
+  const distPanel = document.getElementById('distPanel');
+  const distBtn = document.getElementById('distBtn');
+  if (distPanel?.classList.contains('open')) {
+    distPanel.classList.remove('open');
+    distBtn?.classList.remove('on');
+  }
+  const sectPanel = document.getElementById('sectPanel');
+  const sectBtn = document.getElementById('sectBtn');
+  if (sectPanel?.classList.contains('open')) {
+    sectPanel.classList.remove('open');
+    sectBtn?.classList.remove('on');
+    document.getElementById('mapWrap')?.classList.remove('sect-open');
+  }
+  const sip = document.getElementById('sectInfoPopup');
+  if (sip) sip.style.display = 'none';
+  const sPan = document.getElementById('sPan');
+  if (sPan) {
+    sPan.classList.add('panel-closed');
+    sPan.classList.remove('mob-open');
+  }
+  document.getElementById('mobBackdrop')?.classList.remove('vis');
+  closeKivuPanel({ manual: false, clearSelection: false });
+  window.closeGmHud?.();
+}
+
 function showSectorPopup(s) {
   const popup = document.getElementById('sectInfoPopup');
   if (!popup || !s) return;
+  // On mobile & small screens, keep the floating Sector Info Card hidden to maximize map space
+  if (isSmallScreen()) {
+    popup.style.display = 'none';
+    return;
+  }
   const titleEl = document.getElementById('sipTitle');
   const distEl = document.getElementById('sipDistrict');
   const provEl = document.getElementById('sipProvince');
@@ -666,6 +700,16 @@ async function init() {
   // Initial UI state
   document.querySelector('.prov-layer')?.classList.add('hidden');
   setSpeed(0.5, day => update(day, true), () => currentDay);
+  collapseOverlaysForSmallScreen();
+
+  let _wasSmallScreen = isSmallScreen();
+  window.addEventListener('resize', () => {
+    const nowSmall = isSmallScreen();
+    if (nowSmall && !_wasSmallScreen) {
+      collapseOverlaysForSmallScreen();
+    }
+    _wasSmallScreen = nowSmall;
+  });
 
   const isDisplayReceiver = checkIsReceiver();
 
@@ -802,8 +846,20 @@ async function init() {
     museumReset: () => window.museumReset(),
     toggleDistrictPanel: () => window.toggleDistrictPanel(),
     openVisitKigali: () => window.openVisitKigali(),
-    searchPlace: (q) => searchGmPlace(q),
+    searchPlace: (q, opts) => searchGmPlace(q, opts),
+    searchAnySector: (q) => {
+      if (currentMode !== 'crt') window.setMode('crt');
+      return searchGmPlace(`${q} sector`);
+    },
     toggleStreetView: () => window.toggleStreetView(),
+    exitStreetView: () => window.exitGmStreetView?.(),
+    toggle3dKigali: (action) => {
+      const container3d = document.getElementById('gMap3dContainer');
+      const isCurrently3d = container3d?.style.display === 'block';
+      if (action === 'exit' && !isCurrently3d) return;
+      if (action === 'enter' && isCurrently3d) return;
+      return window.toggleKigali3D?.();
+    },
     zoomIn: () => window.zoomIn(),
     zoomOut: () => window.zoomOut(),
     setZoom: (v) => window.setZoom(v),
@@ -876,15 +932,19 @@ window.selectProvince = (name, e, opts = {}) => {
   highlightGmProvince(name);
   if (!opts.silent) broadcastChange('province', name);
 
-  // Kigali: expand zoom to 8x, show 35-sector panel on right & load Kigali sectors
+  // Kigali: expand zoom to 8x, show 35-sector panel on right & load Kigali sectors (desktop only)
   if (isKigali) {
     kigaliActive = true;
     setZoomExtent(8);
     syncMapZoomControl(8);
-    document.getElementById('mapWrap')?.classList.add('kigali-active', 'sect-open');
-    const sp = document.getElementById('sectPanel');
-    sp?.classList.add('open');
-    document.getElementById('sectBtn')?.classList.add('on');
+    if (!isSmallScreen()) {
+      document.getElementById('mapWrap')?.classList.add('kigali-active', 'sect-open');
+      const sp = document.getElementById('sectPanel');
+      sp?.classList.add('open');
+      document.getElementById('sectBtn')?.classList.add('on');
+    } else {
+      document.getElementById('mapWrap')?.classList.add('kigali-active');
+    }
     // Mutual exclusivity: when SECT is ON, DIST must go OFF
     const dp = document.getElementById('distPanel');
     if (dp?.classList.contains('open')) {
@@ -990,25 +1050,19 @@ window.museumTimelineReset = () => resetMuseumTimeline();
 window.museumPlayTestimony = (videoId) => playMuseumTestimony(videoId);
 window.toggleStreetView = () => toggleGmStreetView();
 window.searchKigaliPlace = () => searchGmPlace(document.getElementById('gVisitInput')?.value);
-window.openVisitKigali = () => {
-  if (currentMode === 'crt') {
-    window.setMode('std');
-    document.getElementById('visitKigaliBtn')?.blur();
-    return;
+window.openVisitKigali = async () => {
+  if (currentMode !== 'crt') {
+    window.setMode('crt');
   }
-
-  window.setMode('crt');
-  let attempts = 0;
-  const focusSearch = () => {
-    const input = document.getElementById('gVisitInput');
-    if (input && document.getElementById('gVisitShell')?.style.display === 'flex') {
-      input.focus();
-      return;
-    }
-    attempts += 1;
-    if (attempts < 20) window.setTimeout(focusSearch, 150);
-  };
-  focusSearch();
+  try {
+    await initGoogleMap();
+    showGoogleMap();
+    updateGmMarkers(getActiveEvents(currentDay), currentDay);
+    await focusGmKigaliCityTower();
+  } catch (e) {
+    console.warn('Visit Kigali focus failed:', e);
+    showGoogleMapError(e);
+  }
 };
 
 window.toggleMemorials = (opts = {}) => {
@@ -1219,6 +1273,18 @@ window.closeAI = (opts = {}) => {
 };
 
 window.togglePanel = (opts = {}) => {
+  // If 3D Kigali mode is currently hiding Situation Overview, exit 3D Kigali first so Situation Overview & HUD don't overlap
+  if (document.body.classList.contains('kigali-3d-mode')) {
+    window.toggleKigali3D?.();
+    const panel = document.getElementById('sPan');
+    panel?.classList.remove('panel-closed');
+    if (window.innerWidth < 768) {
+      panel?.classList.add('mob-open');
+      document.getElementById('mobBackdrop')?.classList.add('vis');
+    }
+    if (!opts.silent) broadcastChange('situationPanel', true);
+    return;
+  }
   // If Kivu mode is currently hiding Situation Overview, exit Kivu mode first so Situation Overview can open cleanly
   if (document.body.classList.contains('kivu-mode')) {
     closeKivuPanel({ manual: true, clearSelection: false });
@@ -1323,6 +1389,11 @@ window.focusDistrict = (name, opts = {}) => {
   } else {
     focusDistrictAt(name, d.lng, d.lat);
   }
+  // On mobile & small screens, auto-hide district menu after selecting to maximize map space
+  if (isSmallScreen()) {
+    document.getElementById('distPanel')?.classList.remove('open');
+    document.getElementById('distBtn')?.classList.remove('on');
+  }
   if (!opts.silent) {
     broadcastChange('district', { name: d.name, lat: d.lat, lng: d.lng });
   }
@@ -1352,6 +1423,12 @@ window.focusSector = (name, opts = {}) => {
   } else {
     // In Standard mode tab: zoom in geostation mode to sector's geographic limit
     highlightSector(s.name, s.lng, s.lat);
+  }
+  // On mobile & small screens, auto-hide sector menu after selecting to maximize map space
+  if (isSmallScreen()) {
+    document.getElementById('sectPanel')?.classList.remove('open');
+    document.getElementById('sectBtn')?.classList.remove('on');
+    document.getElementById('mapWrap')?.classList.remove('sect-open');
   }
 
   if (!opts.silent) {
@@ -1391,6 +1468,47 @@ window.zoomToSectorSatellite = () => {
       window.setMode('crt');
     }
     focusGmSector(currentFocusedSector.name, currentFocusedSector.lat, currentFocusedSector.lng);
+  }
+};
+
+window.openSectorStreetView = async () => {
+  if (!currentFocusedSector) return;
+  if (currentMode !== 'crt') {
+    window.setMode('crt');
+  }
+  try {
+    await initGoogleMap();
+    showGoogleMap();
+    await window.openGmStreetViewAt?.(currentFocusedSector.lat, currentFocusedSector.lng, {
+      label: `${currentFocusedSector.name} Sector · ${currentFocusedSector.district}`,
+      fallbackToKct: false,
+    });
+  } catch (e) {
+    console.warn('Sector Street View error:', e);
+  }
+};
+
+window.openStreetViewQuick = async () => {
+  if (currentMode === 'crt' && document.getElementById('mapWrap')?.classList.contains('street-view-active')) {
+    window.exitGmStreetView?.();
+    return;
+  }
+  if (currentMode !== 'crt') {
+    window.setMode('crt');
+  }
+  try {
+    await initGoogleMap();
+    showGoogleMap();
+    if (currentFocusedSector) {
+      await window.openGmStreetViewAt?.(currentFocusedSector.lat, currentFocusedSector.lng, {
+        label: `${currentFocusedSector.name} Sector`,
+        fallbackToKct: true,
+      });
+    } else {
+      await toggleGmStreetView();
+    }
+  } catch (e) {
+    console.warn('Quick Street View error:', e);
   }
 };
 

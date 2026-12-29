@@ -1,89 +1,55 @@
 # Deployment Guide
 
-## Platform
+See also the root [DEPLOYMENT_INSTRUCTIONS.md](../DEPLOYMENT_INSTRUCTIONS.md) for full step-by-step commands.
 
-The project is linked to Vercel.
+## Production Targets
 
-Known project metadata from `.vercel/project.json`:
+1. **Hostinger (`https://arktech.live`)** — Deployed automatically on `git push origin master` via `.github/workflows/deploy.yml` to origin FTP `92.112.189.200:21` (`/`).
+2. **Vercel (`https://kwibuka-spatial-intelligence.vercel.app`)** — Linked under `kerifis-projects/kwibuka-spatial-intelligence`.
 
-```json
-{
-  "projectName": "kwibuka-spatial-intelligence"
-}
-```
-
-The README lists the production URL:
-
-```text
-https://kwibuka-spatial-intelligence-sable.vercel.app
-```
+---
 
 ## Local Production Build
 
-Run before deploying:
+*(On Windows PowerShell with script execution disabled, use `npm.cmd` and `npx.cmd`.)*
 
-```bash
+```powershell
 npm.cmd run build
+npm.cmd test
 ```
 
-Expected output:
-
+Expected output in `dist/`:
 - `dist/index.html`
-- bundled CSS in `dist/assets/`
-- bundled JS in `dist/assets/`
+- `dist/museum.html`
+- `dist/memorial.html`
+- `dist/.htaccess`
+- `dist/assets/*`
 
-## Preview Deployment
+---
 
-Use a preview deployment when you need a different Vercel address without moving production.
+## 1. Hostinger Deployment (`https://arktech.live`)
 
-```bash
+- **Automated CI/CD**: Pushing to `master` runs `.github/workflows/deploy.yml`, which builds `dist/` using GitHub Secrets (`VITE_GOOGLE_MAPS_API_KEY`, `GEMINI_API_KEY`) and uploads changed files via `curl` FTP to `92.112.189.200:21` (`FTP_USERNAME` / `FTP_PASSWORD`).
+  > Do not set `server: arktech.live` for FTP — `arktech.live` resolves to Hostinger CDN proxy IPs where port `21` is closed; always use origin IP `92.112.189.200`.
+- **IDE Extension**: `.vscode/sftp.json` (gitignored) configures `Natizyskunk.sftp` with `context: "dist"` for manual uploads.
+
+---
+
+## 2. Vercel Deployment (`https://kwibuka-spatial-intelligence.vercel.app`)
+
+### Preview Deployment
+```powershell
 npx.cmd vercel deploy --yes
 ```
 
-The command returns a preview URL similar to:
-
-```text
-https://kwibuka-spatial-intelligence-<hash>-elysemukamisha.vercel.app
-```
-
-## Production Deployment
-
-Use only when the preview has been checked:
-
-```bash
+### Production Deployment
+```powershell
 npx.cmd vercel deploy --prod --yes
 ```
 
-## Deployment Checklist
+---
 
-Before deploying:
+## Post-Deployment Verification
 
-- Run `npm.cmd run build`.
-- If route data changed, run route validation.
-- Start or use a local dev server and inspect the target feature.
-- Confirm static assets referenced from JSON exist in `public/`.
-- Confirm the app still loads without external topology by relying on the fallback border.
-
-After deploying:
-
-- Open the preview/production URL.
-- Confirm page loads.
-- Check primary controls: timeline, RPF toggle, memorial toggle, display modes, info cards.
-- Click at least one event, one memorial, and one RPF marker.
-- Confirm no route visually leaves Rwanda.
-
-## Deployment History
-
-Use `DEPLOYMENTS.md` for detailed deployment history and recently shipped changes.
-
-## Notes On Vercel CLI
-
-The local global `vercel` binary may not be installed. `npx.cmd vercel` works with the project dependency/download path.
-
-If PowerShell blocks scripts, prefer `.cmd` invocations:
-
-```bash
-npm.cmd run build
-npx.cmd vercel deploy --yes
-```
-
+- **Hostinger**: `https://arktech.live/`, `https://arktech.live/museum.html`, `https://arktech.live/memorial.html`
+- **Vercel**: `https://kwibuka-spatial-intelligence.vercel.app/`, `/museum`, `/memorial`, `/api/gemini/config`

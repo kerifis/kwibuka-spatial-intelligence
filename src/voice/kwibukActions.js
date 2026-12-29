@@ -128,7 +128,7 @@ export function createKwibukActionRunner(opts) {
       return { ok: true, action: name, direction };
     }
 
-    /* ── Visit Kigali & CRT Search ────────────────────────── */
+    /* ── Visit Kigali, Universal Rwanda Search, Street View & 3D Kigali ── */
 
     if (name === 'visit_kigali' || name === 'search_place') {
       const query = String(args.query || args.place || '').trim();
@@ -137,18 +137,78 @@ export function createKwibukActionRunner(opts) {
         opts.setMode('crt');
       }
       if (query) {
-        // Trigger place search in Google Maps
-        opts.searchPlace(query);
-        return { ok: true, action: name, query, status: `Searching Kigali for "${query}" in CRT mode` };
+        const res = await opts.searchPlace(query);
+        if (res && typeof res === 'object') {
+          if (res.ok === false) {
+            return { ok: false, action: name, query, error: res.error || `Could not find "${query}" in Rwanda` };
+          }
+          return {
+            ok: true,
+            action: name,
+            query,
+            name: res.name || query,
+            address: res.address || 'Kigali, Rwanda',
+            lat: res.lat,
+            lng: res.lng,
+            kind: res.kind || 'place',
+            status: `Found ${res.name || query}${res.address ? ' — ' + res.address : ''}`,
+          };
+        }
+        return { ok: true, action: name, query, status: `Searching Kigali & Rwanda for "${query}" in CRT mode` };
       } else {
         opts.openVisitKigali();
-        return { ok: true, action: name, status: 'Visit Kigali satellite mode activated' };
+        return { ok: true, action: name, status: 'Zoomed to Kigali City Tower in satellite mode' };
       }
     }
 
     if (name === 'toggle_street_view') {
+      if (args.action === 'exit' && opts.exitStreetView) {
+        opts.exitStreetView();
+        return { ok: true, action: name, status: 'Exited Street View' };
+      }
       opts.toggleStreetView();
       return { ok: true, action: name, status: 'Street View toggled' };
+    }
+
+    if (name === 'open_street_view') {
+      const query = String(args.query || args.place || '').trim();
+      if (opts.getMode() !== 'crt') {
+        opts.setMode('crt');
+      }
+      if (query && opts.searchPlace) {
+        const res = await opts.searchPlace(query, { openStreetView: true });
+        if (res && res.ok === false) {
+          return { ok: false, action: name, query, error: res.error || `Could not find "${query}"` };
+        }
+        return {
+          ok: true,
+          action: name,
+          query,
+          name: res?.name || query,
+          status: `Opened 360° Google Street View at ${res?.name || query}`,
+        };
+      }
+      opts.toggleStreetView();
+      return { ok: true, action: name, status: 'Opened 360° Google Street View' };
+    }
+
+    if (name === 'toggle_3d_kigali') {
+      const query = String(args.query || args.place || '').trim();
+      if (opts.getMode() !== 'crt') {
+        opts.setMode('crt');
+      }
+      if (query && opts.searchPlace) {
+        const res = await opts.searchPlace(query, { open3d: true });
+        return {
+          ok: res?.ok !== false,
+          action: name,
+          query,
+          name: res?.name || query,
+          status: `3D Kigali focused on ${res?.name || query}`,
+        };
+      }
+      await opts.toggle3dKigali?.(args.action);
+      return { ok: true, action: name, status: args.action === 'exit' ? 'Exited 3D Kigali' : '3D Kigali activated' };
     }
 
     /* ── District Focus ────────────────────────────────────── */
@@ -199,6 +259,18 @@ export function createKwibukActionRunner(opts) {
                n.includes(lower) || lower.includes(n);
       });
       if (!match) {
+        if (opts.searchAnySector) {
+          const fallback = await opts.searchAnySector(query);
+          if (fallback?.ok) {
+            return {
+              ok: true,
+              action: name,
+              sector: fallback.name || query,
+              address: fallback.address || 'Rwanda',
+              status: `Focused on ${fallback.name || query}`,
+            };
+          }
+        }
         return { ok: false, action: name, error: `Sector not found: ${query}` };
       }
       opts.focusSector(match.name);
