@@ -26,8 +26,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
-      - name: Detect arktech.live FTP directory
-        id: ftp_dir
+      - name: FTP Deploy to Hostinger (arktech.live/public_html)
         env:
           FTP_HOST: 92.112.189.200
           FTP_USER: ${{ secrets.FTP_USERNAME }}
@@ -35,55 +34,53 @@ jobs:
         run: |
           node - << 'EOF'
           const fs = require('fs');
-          const net = require('net');
-          // Use curl to list candidate FTP directories and locate where arktech.live is served from
+          const path = require('path');
           const { execFileSync } = require('child_process');
-          function listDir(p) {
-            try {
-              const out = execFileSync('curl', ['-sS', '--list-only', '--max-time', '10', '--user', `${process.env.FTP_USER}:${process.env.FTP_PASS}`, `ftp://${process.env.FTP_HOST}/${p}`], { encoding: 'utf8' });
-              return out.trim().split(/\r?\n/).filter(Boolean);
-            } catch (e) {
-              return null;
-            }
-          }
-          const rootList = listDir('');
-          console.log('FTP root entries:', rootList);
-          const candidates = [
-            'domains/arktech.live/public_html/',
-            'arktech.live/public_html/',
-            'arktech.live/',
-            'public_html/',
-            '',
-          ];
-          let chosen = './';
-          for (const c of candidates) {
-            const assetsList = listDir(`${c}assets/`);
-            if (assetsList && assetsList.includes('main-Esvw4RpX.js')) {
-              chosen = `./${c}`;
-              console.log('Found live main-Esvw4RpX.js inside:', chosen);
-              break;
-            }
-          }
-          if (chosen === './' && listDir('domains/arktech.live/public_html/')) {
-            chosen = './domains/arktech.live/public_html/';
-          }
-          console.log('Selected server-dir:', chosen);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `dir=${chosen}\n`);
-          EOF
 
-      - name: FTP Deploy to Hostinger
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: 92.112.189.200
-          port: 21
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftp
-          local-dir: ./dist/
-          server-dir: ${{ steps.ftp_dir.outputs.dir }}
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            **/*.map
-          dangerous-clean-slate: false
+          const host = process.env.FTP_HOST;
+          const auth = `${process.env.FTP_USER}:${process.env.FTP_PASS}`;
+          const baseRemote = `ftp://${host}/public_html`;
+
+          // Get existing top-level files on remote so unchanged large media (.mp3/.jpg/.svg) can be skipped if already present
+          let existingRoot = new Set();
+          try {
+            const ls = execFileSync('curl', ['-sS', '--list-only', '--max-time', '15', '--user', auth, `${baseRemote}/`], { encoding: 'utf8' });
+            existingRoot = new Set(ls.trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean));
+          } catch (_) {}
+
+          function walk(dir, prefix = '') {
+            let out = [];
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) out = out.concat(walk(full, rel));
+              else if (!rel.endsWith('.map')) out.push({ rel, full });
+            }
+            return out;
+          }
+
+          const files = walk('./dist');
+          // Upload core app files (.html, .htaccess, assets/*, .xml, .txt) first, then media
+          files.sort((a, b) => {
+            const prio = r => (r.endsWith('.html') || r === '.htaccess' || r.startsWith('assets/')) ? 0 : 1;
+            return prio(a.rel) - prio(b.rel);
+          });
+
+          let uploaded = 0, skipped = 0;
+          for (const f of files) {
+            const isLargeStaticMedia = !f.rel.includes('/') && /\.(mp3|jpg|JPG|png|svg)$/i.test(f.rel);
+            if (isLargeStaticMedia && existingRoot.has(f.rel)) {
+              skipped++;
+              continue;
+            }
+            const encodedRel = f.rel.split('/').map(encodeURIComponent).join('/');
+            console.log(`Uploading ${f.rel} ...`);
+            execFileSync('curl', [
+              '-sS', '--fail', '--retry', '4', '--retry-delay', '2', '--retry-all-errors',
+              '--ftp-create-dirs', '--ftp-pasv', '--max-time', '90',
+              '--user', auth, '-T', f.full, `${baseRemote}/${encodedRel}`
+            ], { stdio: 'inherit' });
+            uploaded++;
+          }
+          console.log(`Deploy complete: ${uploaded} uploaded, ${skipped} unchanged media files skipped.`);
+          EOF
