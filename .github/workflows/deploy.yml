@@ -26,6 +26,51 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
+      - name: Detect arktech.live FTP directory
+        id: ftp_dir
+        env:
+          FTP_HOST: 92.112.189.200
+          FTP_USER: ${{ secrets.FTP_USERNAME }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          node - << 'EOF'
+          const fs = require('fs');
+          const net = require('net');
+          // Use curl to list candidate FTP directories and locate where arktech.live is served from
+          const { execFileSync } = require('child_process');
+          function listDir(p) {
+            try {
+              const out = execFileSync('curl', ['-sS', '--list-only', '--max-time', '10', '--user', `${process.env.FTP_USER}:${process.env.FTP_PASS}`, `ftp://${process.env.FTP_HOST}/${p}`], { encoding: 'utf8' });
+              return out.trim().split(/\r?\n/).filter(Boolean);
+            } catch (e) {
+              return null;
+            }
+          }
+          const rootList = listDir('');
+          console.log('FTP root entries:', rootList);
+          const candidates = [
+            'domains/arktech.live/public_html/',
+            'arktech.live/public_html/',
+            'arktech.live/',
+            'public_html/',
+            '',
+          ];
+          let chosen = './';
+          for (const c of candidates) {
+            const assetsList = listDir(`${c}assets/`);
+            if (assetsList && assetsList.includes('main-Esvw4RpX.js')) {
+              chosen = `./${c}`;
+              console.log('Found live main-Esvw4RpX.js inside:', chosen);
+              break;
+            }
+          }
+          if (chosen === './' && listDir('domains/arktech.live/public_html/')) {
+            chosen = './domains/arktech.live/public_html/';
+          }
+          console.log('Selected server-dir:', chosen);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `dir=${chosen}\n`);
+          EOF
+
       - name: FTP Deploy to Hostinger
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
@@ -35,7 +80,7 @@ jobs:
           password: ${{ secrets.FTP_PASSWORD }}
           protocol: ftp
           local-dir: ./dist/
-          server-dir: /
+          server-dir: ${{ steps.ftp_dir.outputs.dir }}
           exclude: |
             **/.git*
             **/.git*/**
