@@ -26,7 +26,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
-      - name: FTP Deploy to Hostinger (arktech.live/public_html)
+      - name: FTP Deploy to Hostinger (arktech.live root)
         env:
           FTP_HOST: 92.112.189.200
           FTP_USER: ${{ secrets.FTP_USERNAME }}
@@ -39,14 +39,17 @@ jobs:
 
           const host = process.env.FTP_HOST;
           const auth = `${process.env.FTP_USER}:${process.env.FTP_PASS}`;
-          const baseRemote = `ftp://${host}/public_html`;
+          const baseRemote = `ftp://${host}`;
 
-          // Get existing top-level files on remote so unchanged large media (.mp3/.jpg/.svg) can be skipped if already present
           let existingRoot = new Set();
           try {
             const ls = execFileSync('curl', ['-sS', '--list-only', '--max-time', '15', '--user', auth, `${baseRemote}/`], { encoding: 'utf8' });
             existingRoot = new Set(ls.trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean));
-          } catch (_) {}
+            const lsAssets = execFileSync('curl', ['-sS', '--list-only', '--max-time', '15', '--user', auth, `${baseRemote}/assets/`], { encoding: 'utf8' });
+            console.log('Root /assets/ before upload:', lsAssets.trim().split(/\r?\n/));
+          } catch (e) {
+            console.log('Initial list note:', e.message);
+          }
 
           function walk(dir, prefix = '') {
             let out = [];
@@ -60,7 +63,6 @@ jobs:
           }
 
           const files = walk('./dist');
-          // Upload core app files (.html, .htaccess, assets/*, .xml, .txt) first, then media
           files.sort((a, b) => {
             const prio = r => (r.endsWith('.html') || r === '.htaccess' || r.startsWith('assets/')) ? 0 : 1;
             return prio(a.rel) - prio(b.rel);
@@ -74,7 +76,7 @@ jobs:
               continue;
             }
             const encodedRel = f.rel.split('/').map(encodeURIComponent).join('/');
-            console.log(`Uploading ${f.rel} ...`);
+            console.log(`Uploading ${f.rel} -> /${encodedRel} ...`);
             execFileSync('curl', [
               '-sS', '--fail', '--retry', '4', '--retry-delay', '2', '--retry-all-errors',
               '--ftp-create-dirs', '--ftp-pasv', '--max-time', '90',
@@ -82,5 +84,5 @@ jobs:
             ], { stdio: 'inherit' });
             uploaded++;
           }
-          console.log(`Deploy complete: ${uploaded} uploaded, ${skipped} unchanged media files skipped.`);
+          console.log(`Deploy complete: ${uploaded} uploaded to /, ${skipped} unchanged media files skipped.`);
           EOF
