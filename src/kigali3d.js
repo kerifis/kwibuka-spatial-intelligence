@@ -14,8 +14,18 @@ import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { TilesRenderer, WGS84_ELLIPSOID } from '3d-tiles-renderer/three';
 import { GLTFExtensionsPlugin, TilesFadePlugin } from '3d-tiles-renderer/three/plugins';
 import { GoogleCloudAuthPlugin } from '3d-tiles-renderer/core/plugins';
-import kigaliDistrictsJson from '../data/kigaliDistricts.json';
-import kigaliSectorsJson from '../data/kigaliSectors.json';
+
+let kigaliDistrictsJson = null;
+let kigaliSectorsJson = null;
+async function ensureKigaliAdminGeo() {
+  if (kigaliDistrictsJson && kigaliSectorsJson) return;
+  const [dMod, sMod] = await Promise.all([
+    import('../data/kigaliDistricts.json'),
+    import('../data/kigaliSectors.json'),
+  ]);
+  kigaliDistrictsJson = dMod.default || dMod;
+  kigaliSectorsJson = sMod.default || sMod;
+}
 
 const PHOTOREALISTIC_3D_TILES_URL = 'https://tile.googleapis.com/v1/3dtiles/root.json';
 const DRACO_DECODER_URL = 'https://www.gstatic.com/draco/versioned/decoders/1.5.7/';
@@ -842,7 +852,7 @@ function bindPointerControls(canvas) {
 export async function mountKigali3DOverlay(container, onCoordChange) {
   activeContainer = container;
   coordCallback = onCoordChange;
-  const data = await loadBuildingDataset();
+  const [data] = await Promise.all([loadBuildingDataset(), ensureKigaliAdminGeo()]);
 
   if (!mainRenderer) {
     container.innerHTML = '';

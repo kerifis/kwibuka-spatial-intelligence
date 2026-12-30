@@ -1,0 +1,42 @@
+# KWIBUKA Spatial Intelligence — Full Reference for AI Search & Research
+
+Canonical URL: https://arktech.live/
+Cloud Edge URL: https://kwibuka-spatial-intelligence.vercel.app/
+Geographic Focus: Kigali, Rwanda; all 5 Provinces and 30 Districts of Rwanda; Nord-Kivu & Sud-Kivu (Great Lakes / East Africa).
+
+## 1. Historical Memorial Scope (1994 Genocide against the Tutsi)
+
+- **Timeframe**: April 6, 1994 to July 15, 1994 (100 days).
+- **Memorial Sites Mapped**: 133 documented genocide memorial sites across Rwanda, including Kigali Genocide Memorial (Gisozi), Murambi Technical School, Bisesero, Nyamata, Ntarama, Nyarubuye, Nyanza-Kicukiro, Rebero, and Camp Kigali.
+- **Survivor Testimonies**: 100 Voices survivor video archive, Memory Keepers diaspora archive, and Rwanda Tech Hub commemoration stream.
+- **RPF Liberation Routes**: Documented advance corridors and rescue milestones across Northern, Eastern, Kigali, Southern, and Western Rwanda.
+
+## 2. City of Kigali — 3 Districts & 35 Sectors (Master Plan 2050)
+
+- **Gasabo District (15 Sectors)**: Bumbogo, Gatsata, Gikomero, Gisozi (Kigali Genocide Memorial), Jabana, Jali, Kacyiru, Kimihurura (Kigali Convention Centre), Kimironko, Kinyinya (Vision City), Ndera, Nduba, Remera (Amahoro Stadium, BK Arena), Rusororo (Intare Arena), Rutunga.
+- **Kicukiro District (10 Sectors)**: Gahanga (Cricket Stadium), Gatenga, Gikondo, Kagarama, Kanombe (Kigali International Airport), Kicukiro, Kigarama (Rebero Memorial), Masaka, Niboye, Nyarugunga.
+- **Nyarugenge District (10 Sectors)**: Gitega, Kanyinya, Kigali (Mount Kigali), Kimisagara, Mageragere, Muhima (Nyabugogo), Nyakabanda, Nyamirambo (Kigali Pelé Stadium), Nyarugenge (CBD, Kigali City Tower at 8 KN 2 St, Bank of Kigali HQ), Rwezamenyo.
+
+## 3. Musanze District — 15 Sectors (Northern Province)
+
+Busogo, Cyuve, Gacaca, Gashaki, Gataraga (Buhanga Eco-Park), Kimonyi (Musanze Caves), Kinigi (Volcanoes National Park HQ), Muhoza, Muko, Musanze, Nkotsi, Nyange, Remera, Rwaza, Shingiro.
+
+## 4. Kigali Flagship 3D Buildings, Landmarks & Street View Nodes
+
+- **Kigali City Tower (KCT)**: 8 KN 2 St, Nyarugenge, Kigali (`-1.9437, 30.0598`, 90m / 20 floors).
+- **Bank of Kigali HQ**: KN 4 Ave, Nyarugenge, Kigali (`-1.94885, 30.06045`).
+- **Kigali Convention Centre (KCC)**: KG 2 Roundabout, Kimihurura, Kigali (`-1.9546, 30.0938`).
+- **Kigali Genocide Memorial**: KG 14 Ave, Gisozi, Gasabo, Kigali (`-1.9309, 30.0608`).
+- **Kigali Marriott Hotel**: KN 3 Ave, Nyarugenge, Kigali (`-1.9536, 30.0622`).
+- **Hôtel des Mille Collines**: 2 KN 6 Ave, Kiyovu, Kigali (`-1.9469, 30.0619`).
+- **CHIC Complex**: KN 2 Ave, Nyarugenge, Kigali (`-1.9453, 30.0574`).
+- **King Faisal Hospital**: KG 544 St, Kacyiru, Kigali (`-1.9445, 30.0956`).
+- **Amahoro National Stadium & BK Arena**: KG 17 Ave, Remera, Kigali (`-1.9551, 30.1149`).
+- **Kigali International Airport (KGL)**: KN 5 Rd, Kanombe, Kigali (`-1.9686, 30.1395`).
+
+## 5. Frequently Asked Questions
+
+- **What is KWIBUKA 1994 Map?** An interactive spatial intelligence platform combining Rwanda's 1994 historical timeline, 133 genocide memorial sites, 30 districts, 416 sectors, 3D Kigali skyline, 360° Google Street View, and AI voice search.
+- **How many districts and sectors are mapped in Rwanda?** All 5 provinces, 30 districts, and 416 administrative sectors (Imirenge) of Rwanda, plus 14 rural territories, 12 sectors, and 28 chiefdoms in North and South Kivu.
+- **Can users explore Kigali in 3D and Street View?** Yes. Visit Kigali mode zooms to Kigali City Tower (8 KN 2 St) and provides both 3D Kigali (Photorealistic 3D Tiles + 9,500 extruded buildings) and interactive 360° Google Street View.
+- **Can users search buildings and businesses in Kigali by voice?** Yes. Google AI Voice supports natural-language search across every area, sector, district, building, landmark, street, and business in Kigali and across Rwanda.

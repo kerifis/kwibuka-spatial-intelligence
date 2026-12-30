@@ -10,23 +10,41 @@ import {
   getSectorGeoJson,
   getAllSectorGeoJson,
 } from './map.js';
-import kivuProvincesJson from '../data/kivuProvinces.json';
-import kivuRuralAdminJson from '../data/kivuRuralAdmin.json';
-import {
-  KIGALI_3D_PRESETS,
-  mountKigali3DOverlay,
-  flyKigali3DTo,
-  highlightKigali3DSector,
-  toggleKigali3DBasemap,
-  startKigali3DOrbit,
-  stopKigali3DOrbit,
-  isKigali3DOrbiting,
-  adjustKigali3DZoom,
-  setKigali3DZoomLevel,
-  getKigali3DCenter,
-  isPhotorealistic3DActive,
-} from './kigali3d.js';
 import { showMemorials } from './memorials.js';
+
+// Lazy-loaded heavy modules & GeoJSON (keeps initial bundle ultra-fast for Rwanda/Africa mobile networks!)
+let kivuProvincesJson = null;
+let kivuRuralAdminJson = null;
+let kivuDataPromise = null;
+async function ensureKivuData() {
+  if (kivuProvincesJson && kivuRuralAdminJson) return;
+  if (!kivuDataPromise) {
+    kivuDataPromise = Promise.all([
+      import('../data/kivuProvinces.json'),
+      import('../data/kivuRuralAdmin.json'),
+    ]).then(([p, r]) => {
+      kivuProvincesJson = p.default || p;
+      kivuRuralAdminJson = r.default || r;
+    });
+  }
+  await kivuDataPromise;
+}
+
+let k3dMod = null;
+async function loadKigali3d() {
+  if (!k3dMod) k3dMod = await import('./kigali3d.js');
+  return k3dMod;
+}
+const flyKigali3DTo = (...a) => k3dMod?.flyKigali3DTo(...a);
+const highlightKigali3DSector = (...a) => k3dMod?.highlightKigali3DSector(...a);
+const toggleKigali3DBasemap = (...a) => k3dMod?.toggleKigali3DBasemap(...a) || 'hybrid';
+const startKigali3DOrbit = (...a) => k3dMod?.startKigali3DOrbit(...a) || false;
+const stopKigali3DOrbit = (...a) => k3dMod?.stopKigali3DOrbit(...a);
+const isKigali3DOrbiting = () => k3dMod?.isKigali3DOrbiting() || false;
+const adjustKigali3DZoom = (...a) => k3dMod?.adjustKigali3DZoom(...a);
+const setKigali3DZoomLevel = (...a) => k3dMod?.setKigali3DZoomLevel(...a);
+const getKigali3DCenter = () => k3dMod?.getKigali3DCenter() || null;
+const isPhotorealistic3DActive = () => k3dMod?.isPhotorealistic3DActive() || false;
 
 const RWANDA = { lat: -1.9403, lng: 29.8739 };
 const FALLBACK_API_KEY = 'AIzaSyAq0VFLLNrgLELewy9wzPt_CjpLhJrT740';
@@ -803,10 +821,10 @@ export async function toggleKigali3D() {
   }
 
   try {
-    await loadAPI();
+    const [, mod] = await Promise.all([loadAPI(), loadKigali3d()]);
     is3dActive = true;
     container3d.style.display = 'block';
-    await mountKigali3DOverlay(container3d, (lat, lng) => {
+    await mod.mountKigali3DOverlay(container3d, (lat, lng) => {
       const el = document.getElementById('coordD');
       if (el) el.textContent = formatCoord(lat, lng);
     });
@@ -845,8 +863,10 @@ export async function toggleKigali3D() {
 }
 
 export function flyKigali3DPreset(key) {
-  const preset = KIGALI_3D_PRESETS[key] || KIGALI_3D_PRESETS.cbd;
-  active3dPreset = KIGALI_3D_PRESETS[key] ? key : 'cbd';
+  const presets = k3dMod?.KIGALI_3D_PRESETS;
+  if (!presets) return;
+  const preset = presets[key] || presets.cbd;
+  active3dPreset = presets[key] ? key : 'cbd';
   highlightKigali3DSector('');
   flyKigali3DTo(preset.lat, preset.lng, {
     zoom: preset.zoom,
@@ -885,10 +905,11 @@ function escapeAttr(str) {
   return String(str || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-export function buildKivuPanelTable(filter = currentKivuFilter) {
+export async function buildKivuPanelTable(filter = currentKivuFilter) {
   currentKivuFilter = filter || 'all';
   const body = document.getElementById('kivuPanelBody');
   if (!body) return;
+  await ensureKivuData();
 
   document.querySelectorAll('.kivu-filter-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.kivuFilter === currentKivuFilter);
@@ -2062,6 +2083,7 @@ async function searchRwandaAdminPolygons(query) {
   } catch (_) {}
 
   // 3. Check Kivu Rural Sectors (12) & Chiefdoms (28)
+  await ensureKivuData();
   const kivuMatch = (kivuRuralAdminJson?.features || []).find(f => {
     const n = (f.properties?.name || '').toLowerCase().trim();
     return n === q;
@@ -2088,7 +2110,20 @@ async function searchRwandaAdminPolygons(query) {
   return null;
 }
 
+const rwSearchCache = new Map();
+
 async function searchLiveOsmRwanda(query) {
+  const cacheKey = query.toLowerCase().trim();
+  if (rwSearchCache.has(cacheKey)) return rwSearchCache.get(cacheKey);
+  try {
+    const cached = sessionStorage.getItem(`kw_geo_${cacheKey}`);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      rwSearchCache.set(cacheKey, parsed);
+      return parsed;
+    }
+  } catch (_) {}
+
   const hasRwanda = /\brwanda\b/i.test(query);
   const hasKigali = /\bkigali\b/i.test(query);
   const photonQuery = hasRwanda ? query : `${query}, Rwanda`;
@@ -2168,7 +2203,10 @@ async function searchLiveOsmRwanda(query) {
 
   if (!candidates.length) return null;
   candidates.sort((a, b) => b.priority - a.priority);
-  return candidates[0];
+  const best = candidates[0];
+  rwSearchCache.set(cacheKey, best);
+  try { sessionStorage.setItem(`kw_geo_${cacheKey}`, JSON.stringify(best)); } catch (_) {}
+  return best;
 }
 
 function searchGooglePlacesFallback(query) {
@@ -2944,6 +2982,9 @@ export async function initGoogleMap() {
   // Frame Rwanda + North Kivu & Sud-Kivu (not all of Central Africa)
   fitGmToRegion();
   gmInitialFitPending = false;
+
+  // Lazy-load Kivu boundary GeoJSON only when Google Maps CRT mode is opened
+  await ensureKivuData();
 
   // Render all 5 boundary layers: North & Sud-Kivu, Rwanda Country, Provinces, Districts, and Sectors
   initKivuOverlays();

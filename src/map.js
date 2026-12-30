@@ -6,10 +6,6 @@ import * as topojson from 'topojson-client';
 import cities from '../data/cities.json';
 import histFamilies from '../data/histFamilies.json';
 import provinces from '../data/provinces.json';
-import kigaliSectorsJson from '../data/kigaliSectors.json';
-import kigaliDistrictsJson from '../data/kigaliDistricts.json';
-import musanzeSectorsJson from '../data/musanzeSectors.json';
-import musanzeDistrictJson from '../data/musanzeDistrict.json';
 import { provSigmoid } from './sigmoid.js';
 
 const FALLBACK_BORDER = [
@@ -912,6 +908,12 @@ let rwSectData = null;
 export async function getSectorGeoJson() {
   if (rwSectData?.features?.length) return rwSectData;
   try {
+    const [kigaliMod, musanzeMod] = await Promise.all([
+      import('../data/kigaliSectors.json'),
+      import('../data/musanzeSectors.json'),
+    ]);
+    const kigaliSectorsJson = kigaliMod.default || kigaliMod;
+    const musanzeSectorsJson = musanzeMod.default || musanzeMod;
     const kigaliFeats = (kigaliSectorsJson?.features || []).map(normalizeD3Winding);
     const musanzeFeats = (musanzeSectorsJson?.features || []).map(normalizeD3Winding);
     rwSectData = {
@@ -977,6 +979,12 @@ export async function initSectors(sectors) {
   // 2. Render District Red Boundary Outlines (Gasabo, Kicukiro, Nyarugenge, Musanze)
   if (gSect.selectAll('.kigali-dist-outline').size() === 0) {
     try {
+      const [kigDistMod, musDistMod] = await Promise.all([
+        import('../data/kigaliDistricts.json'),
+        import('../data/musanzeDistrict.json'),
+      ]);
+      const kigaliDistrictsJson = kigDistMod.default || kigDistMod;
+      const musanzeDistrictJson = musDistMod.default || musDistMod;
       const allDists = [
         ...(kigaliDistrictsJson?.features || []),
         ...(musanzeDistrictJson?.features || [])

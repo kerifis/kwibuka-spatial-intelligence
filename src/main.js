@@ -692,7 +692,7 @@ async function init() {
   buildSectorTable();
   buildHistFamilyTable();
   initDistricts(); // async, loads ADM2 polygons in background
-  initSectors(ALL_SECTORS); // loads Kigali & Musanze ADM3 sector boundaries and geostation markers
+  // Sectors (4.3MB Kigali & Musanze ADM3 polygons) are now lazy-loaded on demand when SECT / Kigali is opened!
 
   // Timeline scrubber drag / touch binding
   bindTimelineEvents(day => update(day, true));
@@ -1409,7 +1409,7 @@ window.clearDistHighlight = (opts = {}) => {
   }
 };
 
-window.focusSector = (name, opts = {}) => {
+window.focusSector = async (name, opts = {}) => {
   document.querySelectorAll('.sect-row').forEach(r => r.classList.remove('active'));
   document.querySelector(`.sect-row[data-sector="${name}"]`)?.classList.add('active');
   const s = ALL_SECTORS.find(x => x.name.toLowerCase() === name.toLowerCase());
@@ -1421,7 +1421,8 @@ window.focusSector = (name, opts = {}) => {
   if (currentMode === 'crt') {
     focusGmSector(s.name, s.lat, s.lng);
   } else {
-    // In Standard mode tab: zoom in geostation mode to sector's geographic limit
+    // Ensure lazy-loaded sector polygons exist before highlighting in Standard mode
+    await initSectors(ALL_SECTORS);
     highlightSector(s.name, s.lng, s.lat);
   }
   // On mobile & small screens, auto-hide sector menu after selecting to maximize map space

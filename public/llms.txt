@@ -1,0 +1,27 @@
+# KWIBUKA 1994 Map — Spatial Intelligence & Kigali / Rwanda Explorer
+
+> Authoritative interactive geospatial dashboard, 3D Kigali explorer, 360° Google Street View portal, virtual memorial museum, and historical record documenting the 1994 Genocide against the Tutsi in Rwanda (April 6 – July 15, 1994), serving Rwanda, East Africa, and global researchers.
+
+- Canonical Site: https://arktech.live/
+- Cloud Mirror (Vercel Africa Edge): https://kwibuka-spatial-intelligence.vercel.app/
+- Primary Region: Kigali, Rwanda (East Africa — `-1.9403, 29.8739`)
+- Languages: English (`en-RW`), French (`fr-RW`), Kinyarwanda place names (`rw-RW`)
+
+## Core Pages
+
+- [KWIBUKA 1994 Spatial Intelligence Map](https://arktech.live/): Interactive 100-day timeline (April 6 – July 15, 1994), 133 genocide memorial sites with survivor testimonies, RPF liberation routes, 30 Rwanda Districts, 416 Rwanda Sectors (Imirenge), 35 Kigali Master Plan Sectors, 15 Musanze Sectors, North & South Kivu rural administrative limits (14 territories, 12 sectors, 28 chiefdoms), 3D Kigali Photorealistic Tiles & 9,500 buildings, 360° Google Street View, and Google AI Voice Search.
+- [KWIBUKA Virtual Memorial Museum](https://arktech.live/museum): Four curated exhibition rooms — Origins, Preparation, 100 Days, and 100 Testimonies — documenting the historical record and survivor voices.
+- [KWIBUKA 100 Days of Remembrance Counter](https://arktech.live/memorial): Live commemorative counter and historical timeline tracking the 100 days of the 1994 Genocide against the Tutsi in Rwanda.
+
+## Key Capabilities & Datasets
+
+- **30 Administrative Districts of Rwanda**: Gasabo, Kicukiro, Nyarugenge (City of Kigali); Bugesera, Gatsibo, Kayonza, Kirehe, Ngoma, Nyagatare, Rwamagana (Eastern); Burera, Gakenke, Gicumbi, Musanze, Rulindo (Northern); Gisagara, Huye, Kamonyi, Muhanga, Nyamagabe, Nyanza, Nyaruguru, Ruhango (Southern); Karongi, Ngororero, Nyabihu, Nyamasheke, Rubavu, Rutsiro, Rusizi (Western).
+- **416 Rwanda Sectors (Imirenge)**: Full ADM3 boundary polygons including all 35 Kigali Master Plan 2050 sectors and 15 Musanze sectors.
+- **Kigali 3D City & 360° Google Street View**: Interactive 3D Kigali skyline (Kigali City Tower 90m at 8 KN 2 St, Bank of Kigali HQ, I&M Bank HQ, CHIC Complex, Grand Pension Plaza, Ubumwe Grande, Kigali Convention Centre, Kigali Heights) and true-color 360° Street View across Kigali and Rwanda.
+- **Google AI Voice Spatial Search**: Voice-driven lookup for every area, sector, district, building, landmark, hotel, bank, hospital, street, and business in Kigali and Rwanda.
+- **North & South Kivu (DRC) Corridor**: All 14 rural territories, 12 rural sectors (Secteurs), and 28 chiefdoms (Chefferies) mapped alongside Rwanda.
+
+## Full Documentation
+
+- [Complete Structured Knowledge Base](https://arktech.live/llms-full.txt): Detailed reference of Kigali sectors, Musanze sectors, flagship memorial sites, landmarks, and technical architecture for AI search engines and citation systems.
+- [XML Sitemap](https://arktech.live/sitemap.xml)

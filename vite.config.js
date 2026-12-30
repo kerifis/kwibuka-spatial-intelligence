@@ -129,12 +129,22 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       outDir: 'dist',
-      sourcemap: true,
+      sourcemap: false,
+      target: 'es2020',
+      cssCodeSplit: true,
+      chunkSizeWarningLimit: 700,
       rollupOptions: {
         input: {
           main: resolve(__dirname, 'index.html'),
           museum: resolve(__dirname, 'museum.html'),
           memorial: resolve(__dirname, 'memorial.html'),
+        },
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/3d-tiles-renderer')) return 'vendor-3dtiles';
+            if (id.includes('node_modules/three')) return 'vendor-three';
+            if (id.includes('node_modules/d3') || id.includes('node_modules/topojson')) return 'vendor-d3';
+          },
         },
       },
     },
